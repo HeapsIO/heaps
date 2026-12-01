@@ -527,7 +527,7 @@ private class Batch {
 
 	function findPassID( globals : hxsl.Globals, shaders : hxsl.ShaderList, pass : h3d.mat.Pass ) : Int {
 		for ( i => bp in passes ) @:privateAccess {
-			if ( pass.bits == bp.pass.bits && pass.name == bp.pass.name && pass.layer == bp.pass.layer ) {
+			if ( pass.bits == bp.pass.bits && pass.isStatic == bp.pass.isStatic && pass.name == bp.pass.name && pass.layer == bp.pass.layer ) {
 				var sl = shaders;
 				var sIdx = 0;
 				var shaderCount = bp.shaders.length;
