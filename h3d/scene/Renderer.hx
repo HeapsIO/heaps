@@ -203,6 +203,7 @@ class Renderer extends hxd.impl.AnyProps {
 
 	function cleanup() {
 		passObjects.clear();
+		ctx.extraShaders = null;
 	}
 
 	public function process( passes : Array<PassObjects> ) {
