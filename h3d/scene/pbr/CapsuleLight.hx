@@ -58,6 +58,11 @@ class CapsuleLight extends Light {
 		primitive.render(ctx.engine);
 	}
 
+	override function onRemove() {
+		super.onRemove();
+		primitive.dispose();
+	}
+
 	override function sync(ctx) {
 		super.sync(ctx);
 

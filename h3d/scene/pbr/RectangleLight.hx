@@ -65,6 +65,11 @@ class RectangleLight extends Light {
 		primitive.render(ctx.engine);
 	}
 
+	override function onRemove() {
+		super.onRemove();
+		primitive.dispose();
+	}
+
 	override function getCandelaPerLumen() : Float {
 		return 1 / Math.PI;
 	}
