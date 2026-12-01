@@ -324,6 +324,26 @@ class Driver {
 	public function allocInstanceBuffer( b : h3d.impl.InstanceBuffer, bytes : haxe.io.Bytes ) {
 	}
 
+	public function getTextureMemSize( t : h3d.mat.Texture ) {
+		if( t.isPlaceholder )
+			return 4; // 1x1 pixel
+		var size = 0;
+		for( i in t.residentMip...t.mipLevels ) {
+			var w = t.width >> i; if( w == 0 ) w = 1;
+			var h = t.height >> i; if( h == 0 ) h = 1;
+			size += hxd.Pixels.calcDataSize(w,h,t.format);
+		}
+		return size * t.layerCount;
+	}
+
+	public function getBufferMemSize( b : h3d.Buffer ) {
+		return b.getMemSize();
+	}
+
+	public function getInstanceBufferMemSize( b : h3d.impl.InstanceBuffer ) {
+		return b.data == null ? 0 : b.maxCommandCount * InstanceBuffer.ELEMENT_SIZE;
+	}
+
 	public function uploadInstanceBufferBytes(b : h3d.impl.InstanceBuffer, startVertex : Int, vertexCount : Int, buf : haxe.io.Bytes, bufPos : Int ) {
 	}
 

@@ -506,6 +506,7 @@ class TextureData extends ResourceData {
 	public var format : DxgiFormat;
 	public var color : h3d.Vector4;
 	public var lastUseFence : Int64;
+	public var memSize : Int;
 	var clearColorChanges : Int;
 	var cpuViewBits : Int = -1;
 	var cpuViewIndex : Int = -1;
@@ -750,6 +751,7 @@ class DX12Driver extends h3d.impl.Driver {
 	var frames : Array<DxFrame>;
 	#if ((hldx >= version("2.0.0")) || (js && dx12))
 	var textureHeap : TextureHeapAllocator;
+	var allocInfo = new ResourceAllocationInfo();
 	#end
 	var frame : DxFrame;
 	var frameFence : Fence;
@@ -2409,8 +2411,33 @@ class DX12Driver extends h3d.impl.Driver {
 		buf.res.setName("InstanceBuffer");
 		var alloc = allocDynamicBuffer(bytes, dataSize);
 		frame.commandList.copyBufferRegion(buf.res, 0, alloc.resource, alloc.offset, dataSize);
+		buf.size = dataSize;
 		b.data = buf;
 	}
+
+	override function getTextureMemSize( t : h3d.mat.Texture ) {
+		return t.isPlaceholder || t.t == null || t.t.memSize == 0 ? super.getTextureMemSize(t) : t.t.memSize;
+	}
+
+	override function getBufferMemSize( b : h3d.Buffer ) {
+		var size = b.getMemSize();
+		return getCommittedBufferSize(b.flags.has(UniformBuffer) || b.flags.has(ReadWriteBuffer) ? calcCBVSize(size) : size);
+	}
+
+	override function getInstanceBufferMemSize( b : InstanceBuffer ) {
+		return b.data == null ? 0 : getCommittedBufferSize(b.data.size);
+	}
+
+	function getCommittedBufferSize( size : Int ) {
+		return size < 65536 && size & 4095 == 0 ? 65536 : (size + 4095) & ~4095;
+	}
+
+	#if ((hldx >= version("2.0.0")) || (js && dx12))
+	function getResourceSize( desc : ResourceDesc ) {
+		Dx12.getResourceAllocationInfo(desc, allocInfo);
+		return allocInfo.sizeInBytes.low;
+	}
+	#end
 
 	override function uploadInstanceBufferBytes(b : InstanceBuffer, startVertex : Int, vertexCount : Int, buf : haxe.io.Bytes, bufPos : Int ) {
 		var strideBytes = 5 * 4;
@@ -2609,6 +2636,9 @@ class DX12Driver extends h3d.impl.Driver {
 		td.res = Driver.createCommittedResource(tmp.heap, flags, desc, td.state, clear);
 		if( td.res == null )
 			return null;
+		#if ((hldx >= version("2.0.0")) || (js && dx12))
+		td.memSize = placedSize > 0 ? placedSize : getResourceSize(desc);
+		#end
 
 		td.res.setName(t.name == null ? "Texture#"+t.id : t.name);
 		t.lastFrame = frameCount;
@@ -2659,6 +2689,9 @@ class DX12Driver extends h3d.impl.Driver {
 		tmp.clearValue.stencil= 0;
 		td.state = td.targetState = DEPTH_WRITE;
 		td.res = Driver.createCommittedResource(tmp.heap, flags, desc, DEPTH_WRITE, tmp.clearValue);
+		#if ((hldx >= version("2.0.0")) || (js && dx12))
+		td.memSize = getResourceSize(desc);
+		#end
 		return td;
 	}
 

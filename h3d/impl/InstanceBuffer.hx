@@ -16,7 +16,7 @@ class InstanceBuffer {
 	var countBuffer : h3d.impl.Driver.GPUBuffer;
 	var data : h3d.impl.Driver.GPUBuffer;
 	var cpuData : Array<Int>;
-	var driver : h3d.impl.Driver;
+	var engine : h3d.Engine;
 
 	var offset : Int = 0;
 	var countOffset : Int;
@@ -53,8 +53,8 @@ class InstanceBuffer {
 			updateTriCount(commandCount, bytes);
 		this.commandCount = commandCount;
 		this.indexCount = 0;
-		driver = h3d.Engine.getCurrent().driver;
-		driver.uploadInstanceBufferBytes(this, 0, commandCount, bytes, 0);
+		engine = h3d.Engine.getCurrent();
+		engine.driver.uploadInstanceBufferBytes(this, 0, commandCount, bytes, 0);
 	}
 
 	public function allocFromBytes(commandCount : Int, bytes : haxe.io.Bytes, triCount = -1 ) {
@@ -64,12 +64,12 @@ class InstanceBuffer {
 			updateTriCount(commandCount, bytes);
 		this.commandCount = this.maxCommandCount = commandCount;
 		this.indexCount = 0;
-		driver = h3d.Engine.getCurrent().driver;
-		driver.allocInstanceBuffer(this, bytes);
+		engine = h3d.Engine.getCurrent();
+		engine.mem.allocInstanceBuffer(this, bytes);
 	}
 
 	public function dispose() {
-		if( data != null ) driver.disposeInstanceBuffer(this);
+		if( data != null ) engine.mem.freeInstanceBuffer(this);
 	}
 
 }
