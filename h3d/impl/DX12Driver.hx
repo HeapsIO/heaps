@@ -535,9 +535,15 @@ class TextureData extends ResourceData {
 		cpuViewsMap.set(bits, idx);
 	}
 
-	public function setClearColor( c : h3d.Vector4 ) {
+	public function setClearColor( c : h3d.Vector4, format : hxd.PixelFormat ) {
 		var color = color;
-		if( clearColorChanges > 10 || (color.r == c.r && color.g == c.g && color.b == c.b && color.a == c.a) )
+		var n = switch( format ) {
+		case R8, R16F, R32F, R16U: 1;
+		case RG8, RG16F, RG16U, RG32F: 2;
+		case RGB8, RGB16F, RGB32F, RGB16U, RG11B10UF: 3;
+		default: 4;
+		}
+		if( clearColorChanges > 10 || (color.r == c.r && (n < 2 || color.g == c.g) && (n < 3 || color.b == c.b) && (n < 4 || color.a == c.a)) )
 			return false;
 		clearColorChanges++;
 		color.load(c);
@@ -1178,7 +1184,7 @@ class DX12Driver extends h3d.impl.Driver {
 			var needRebind = false;
 			for( i in 0...count ) {
 				var tex = currentRenderTargets[i];
-				if( tex != null && tex.t.setClearColor(color) ) {
+				if( tex != null && tex.t.setClearColor(color, tex.format) ) {
 					needRebind = true;
 					// update texture to use another clear value
 					var prev = tex.t;
@@ -2658,7 +2664,7 @@ class DX12Driver extends h3d.impl.Driver {
 		var clear = null;
 		var flags = new haxe.EnumFlags();
 		if( isRT ) {
-			var color = t.t == null || t.t.color == null ? new h3d.Vector4(0,0,0,0) : t.t.color; // reuse prev color
+			var color = t.t == null || t.t.color == null ? new h3d.Vector4(0,0,0,1) : t.t.color; // reuse prev color
 			desc.flags.set(ALLOW_RENDER_TARGET);
 			clear = tmp.clearValue;
 			clear.format = desc.format;
