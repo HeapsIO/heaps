@@ -59,7 +59,7 @@ class Renderer extends hxd.impl.AnyProps {
 	public function dispose() {
 		for( p in allPasses )
 			p.dispose();
-		for( f in effects )
+		for( f in effects.copy() )
 			f.dispose();
 		if ( ctx.lightSystem != null )
 			ctx.lightSystem.dispose();
