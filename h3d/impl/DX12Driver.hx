@@ -2664,7 +2664,7 @@ class DX12Driver extends h3d.impl.Driver {
 		var clear = null;
 		var flags = new haxe.EnumFlags();
 		if( isRT ) {
-			var color = t.t == null || t.t.color == null ? new h3d.Vector4(0,0,0,1) : t.t.color; // reuse prev color
+			var color = t.t == null || t.t.color == null ? new h3d.Vector4(0,0,0,0) : t.t.color; // reuse prev color
 			desc.flags.set(ALLOW_RENDER_TARGET);
 			clear = tmp.clearValue;
 			clear.format = desc.format;
