@@ -290,6 +290,15 @@ class Batcher extends h3d.scene.Object {
 		}
 	}
 
+	public function showSource( m : h3d.scene.Mesh, visible : Bool ) {
+		m.culled = !visible;
+		m.inheritCulled = visible;
+		for ( mat in m.getMeshMaterials() )
+			for ( p in mat.getPasses() )
+				if ( p.isStatic )
+					p.culled = !visible;
+	}
+
 	public function syncGPU(ctx : h3d.scene.RenderContext) {
 		if ( !batchFlags.has(ManualEmitGPU) )
 			throw "Can't call syncGPU without flag ManualEmitGPU";
