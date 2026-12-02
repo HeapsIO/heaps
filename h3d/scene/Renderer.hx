@@ -27,6 +27,7 @@ class Renderer extends hxd.impl.AnyProps {
 	var frontToBack : h3d.pass.PassList -> Void;
 	var backToFront : h3d.pass.PassList -> Void;
 	var debugging = false;
+	var processing = false;
 
 	#if (editor || editor_hl)
 	public var showEditorGuides = false;
@@ -58,7 +59,7 @@ class Renderer extends hxd.impl.AnyProps {
 	public function dispose() {
 		for( p in allPasses )
 			p.dispose();
-		for( f in effects )
+		for( f in effects.copy() )
 			f.dispose();
 		if ( ctx.lightSystem != null )
 			ctx.lightSystem.dispose();
@@ -200,7 +201,15 @@ class Renderer extends hxd.impl.AnyProps {
 				e.start(this);
 	}
 
+	function cleanup() {
+		passObjects.clear();
+		ctx.extraShaders = null;
+	}
+
 	public function process( passes : Array<PassObjects> ) {
+		if( processing )
+			cleanup();
+		processing = true;
 		hasSetTarget = false;
 		for( p in allPasses )
 			p.setContext(ctx);
@@ -214,6 +223,7 @@ class Renderer extends hxd.impl.AnyProps {
 		resetTarget();
 		for( p in passes )
 			passObjects.set(p.name, null);
+		processing = false;
 	}
 
 	public function computeDispatch( shader, x = 1, y = 1, z = 1 ) {

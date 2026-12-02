@@ -4,7 +4,7 @@ import h3d.mat.Pass;
 import h3d.mat.Stencil;
 import h3d.mat.Data;
 
-#if (js||hlsdl||usegl)
+#if (js||(hlsdl && !hlvk)||usegl)
 
 #if js
 import hxd.impl.TypedArray;
@@ -1066,7 +1066,7 @@ class GlDriver extends Driver {
 		gl.viewport(0, 0, width, height);
 
 		@:privateAccess if( defaultDepth != null ) {
-			disposeDepthBuffer(defaultDepth);
+			disposeTexture(defaultDepth);
 			defaultDepth.width = this.bufferWidth;
 			defaultDepth.height = this.bufferHeight;
 			defaultDepth.t = allocDepthBuffer(defaultDepth);
@@ -1337,13 +1337,6 @@ class GlDriver extends Driver {
 		return tt;
 	}
 
-	override function disposeDepthBuffer( b : h3d.mat.Texture ) {
-		@:privateAccess if( b.t != null && b.t.t != null ) {
-			gl.deleteTexture(b.t.t);
-			b.t = null;
-		}
-	}
-
 	var defaultDepth : h3d.mat.Texture;
 
 	override function getDefaultDepthBuffer() : h3d.mat.Texture {
@@ -1511,7 +1504,7 @@ class GlDriver extends Driver {
 		#end
 	}
 
-	inline function streamData(data, pos:Int, length:Int) {
+	inline function streamData(data:#if hl hl.Bytes #else Dynamic #end, pos:Int, length:Int) {
 		#if hl
 		var needed = streamPos + length;
 		var total = (needed + 7) & ~7; // align on 8 bytes

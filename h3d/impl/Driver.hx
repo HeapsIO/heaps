@@ -5,6 +5,16 @@ typedef GPUBuffer = {};
 typedef Texture = {};
 typedef Query = {};
 typedef DriverImpl = Driver;
+#elseif (js && dx12)
+typedef GPUBuffer = DX12Driver.BufferData;
+typedef Texture = h3d.impl.DX12Driver.TextureData;
+typedef Query = h3d.impl.DX12Driver.QueryData;
+typedef DriverImpl = DX12Driver;
+#elseif hlvk
+typedef GPUBuffer = VulkanDriver.BufferData;
+typedef Texture = VulkanDriver.TextureData;
+typedef Query = VulkanDriver.QueryData;
+typedef DriverImpl = VulkanDriver;
 #elseif js
 typedef GPUBuffer = js.html.webgl.Buffer;
 typedef Texture = { t : js.html.webgl.Texture, width : Int, height : Int, internalFmt : Int, pixelFmt : Int, bits : Int, bind : Int #if multidriver, driver : Driver #end };
@@ -27,7 +37,7 @@ typedef Query = h3d.impl.DX12Driver.QueryData;
 typedef DriverImpl = DX12Driver;
 #elseif hldx
 typedef GPUBuffer = dx.Resource;
-typedef Texture = { res : dx.Resource, view : dx.Driver.ShaderResourceView, ?depthView : dx.Driver.DepthStencilView, ?readOnlyDepthView : dx.Driver.DepthStencilView, rt : Array<dx.Driver.RenderTargetView>, ?views : Array<dx.Driver.ShaderResourceView> };
+typedef Texture = { res : dx.Resource, view : dx.Driver.ShaderResourceView, ?depthView : dx.Driver.DepthStencilView, ?readOnlyDepthView : dx.Driver.DepthStencilView, ?writableStencilView : dx.Driver.DepthStencilView, rt : Array<dx.Driver.RenderTargetView>, ?views : Array<dx.Driver.ShaderResourceView> };
 typedef Query = {};
 typedef DriverImpl = Driver;
 #elseif usesys
@@ -183,6 +193,9 @@ class Driver {
 	public function dispose() {
 	}
 
+	public function removeEngine( engine : h3d.Engine ) {
+	}
+
 	public function begin( frame : Int ) {
 	}
 
@@ -287,9 +300,6 @@ class Driver {
 		return null;
 	}
 
-	public function disposeDepthBuffer( b : h3d.mat.Texture ) {
-	}
-
 	public function getDefaultDepthBuffer() : h3d.mat.Texture {
 		return null;
 	}
@@ -312,6 +322,26 @@ class Driver {
 	}
 
 	public function allocInstanceBuffer( b : h3d.impl.InstanceBuffer, bytes : haxe.io.Bytes ) {
+	}
+
+	public function getTextureMemSize( t : h3d.mat.Texture ) {
+		if( t.isPlaceholder )
+			return 4; // 1x1 pixel
+		var size = 0;
+		for( i in t.residentMip...t.mipLevels ) {
+			var w = t.width >> i; if( w == 0 ) w = 1;
+			var h = t.height >> i; if( h == 0 ) h = 1;
+			size += hxd.Pixels.calcDataSize(w,h,t.format);
+		}
+		return size * t.layerCount;
+	}
+
+	public function getBufferMemSize( b : h3d.Buffer ) {
+		return b.getMemSize();
+	}
+
+	public function getInstanceBufferMemSize( b : h3d.impl.InstanceBuffer ) {
+		return b.data == null ? 0 : b.maxCommandCount * InstanceBuffer.ELEMENT_SIZE;
 	}
 
 	public function uploadInstanceBufferBytes(b : h3d.impl.InstanceBuffer, startVertex : Int, vertexCount : Int, buf : haxe.io.Bytes, bufPos : Int ) {
@@ -345,6 +375,14 @@ class Driver {
 	}
 
 	public function readBufferBytesAsync( b : Buffer, startVertex : Int, vertexCount : Int, buf : haxe.io.Bytes, bufPos : Int, callback : Void -> Void ) {
+	}
+
+	/**
+		GPU copy of `vertexCount` elements of `from`, or of the whole buffer if -1 (buffers of the same size only).
+		Returns false if not supported by the driver or on a size mismatch.
+	**/
+	public function copyBuffer( from : Buffer, to : Buffer, fromVertex = 0, toVertex = 0, vertexCount = -1 ) : Bool {
+		return false;
 	}
 
 	/**

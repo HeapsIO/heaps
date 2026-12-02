@@ -428,6 +428,7 @@ class Library extends hxd.fmt.Library {
 		for( r in roots )
 			addRec(r, 0, null);
 
+		checkLodsVertexFormat();
 		removeUselessRoot();
 		buildColliders(hgeomCol);
 	}

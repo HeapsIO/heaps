@@ -2410,6 +2410,7 @@ class Library extends hxd.fmt.Library {
 				addDecimatedLODs(model, mids, hgeomCol, (factor) -> buildGeom(new hxd.fmt.fbx.Geometry(this, g), skin, dataOut, hasNormalMap || generateTangents, factor));
 		}
 
+		checkLodsVertexFormat();
 		removeUselessRoot();
 		buildColliders(hgeomCol);
 	}

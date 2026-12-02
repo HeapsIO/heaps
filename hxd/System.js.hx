@@ -41,6 +41,7 @@ class System {
 
 	// JS
 	static var loopInit = false;
+	static var timerRan = true;
 	static var currentNativeCursor:hxd.Cursor;
 	static var currentCustomCursor:hxd.Cursor.CustomCursor;
 
@@ -67,8 +68,13 @@ class System {
 				window.mozRequestAnimationFrame;
 			if( fpsLimit>0 )
 				js.Browser.window.setTimeout( ()->rqf(browserLoop), 1000/fpsLimit );
+			else if( !timerRan )
+				// input and rendering starve the timers / promises : yield to them before the next frame
+				js.Browser.window.setTimeout( ()->rqf(browserLoop), 0 );
 			else
 				rqf(browserLoop);
+			timerRan = false;
+			js.Browser.window.setTimeout( ()->timerRan = true, 0 );
 		} else {
 			#if (nodejs && hxnodejs)
 			js.node.Timers.setTimeout(browserLoop, 0);
@@ -77,7 +83,20 @@ class System {
 			#end
 		}
 		if( loopFunc != null ) loopFunc();
+		#if dx12
+		// unlike WebGL, the DX12 driver presents explicitly (see System.hl) : only when a frame was rendered,
+		// the loop can skip rendering (editor views not refreshed) and the back buffers would show older frames
+		var cur = h3d.Engine.getCurrent();
+		if( cur != null && cur.ready && @:privateAccess cur.lastTime != lastPresentTime ) {
+			lastPresentTime = @:privateAccess cur.lastTime;
+			cur.driver.present();
+		}
+		#end
 	}
+
+	#if dx12
+	static var lastPresentTime = -1.;
+	#end
 
 	public static function start( callb : Void -> Void ) : Void {
 		callb();
