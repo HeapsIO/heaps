@@ -827,6 +827,7 @@ class DX12Driver extends h3d.impl.Driver {
 	var copyHead = 0;
 	var copyTail = 0;
 	var copySubmitted = 0;
+	var copySize = 0;
 	var copyPending : Array<{ fence : Int64, end : Int }>;
 
 	var nativeDevice : Device;
@@ -1221,7 +1222,8 @@ class DX12Driver extends h3d.impl.Driver {
 		}
 	}
 
-	function allocCopy( size : Int, align : Int ) {
+	function allocCopy( size : Int, align : Int, minSize = -1 ) {
+		if( minSize < 0 ) minSize = size;
 		while( true ) {
 			var done = copyFence.getValue();
 			while( copyPending.length > 0 && copyPending[0].fence <= done )
@@ -1231,17 +1233,22 @@ class DX12Driver extends h3d.impl.Driver {
 			var pos = copyHead;
 			if( pos % align != 0 ) pos += align - pos % align;
 			if( copyHead >= copyTail ) {
-				if( pos + size <= COPY_BUFFER_SIZE ) {
-					copyHead = pos + size;
+				copySize = hxd.Math.imin(size, COPY_BUFFER_SIZE - pos);
+				if( copySize >= minSize ) {
+					copyHead = pos + copySize;
 					return pos;
 				}
-				if( size < copyTail ) {
-					copyHead = size;
+				copySize = hxd.Math.imin(size, copyTail - 1);
+				if( copySize >= minSize ) {
+					copyHead = copySize;
 					return 0;
 				}
-			} else if( pos + size < copyTail ) {
-				copyHead = pos + size;
-				return pos;
+			} else {
+				copySize = hxd.Math.imin(size, copyTail - 1 - pos);
+				if( copySize >= minSize ) {
+					copyHead = pos + copySize;
+					return pos;
+				}
 			}
 			// no room: wait for the oldest submission
 			if( copyPending.length == 0 ) {
@@ -2428,7 +2435,7 @@ class DX12Driver extends h3d.impl.Driver {
 		var size = m.getMemSize();
 		var buf = new BufferData();
 		var bufSize = m.flags.has(UniformBuffer) || m.flags.has(ReadWriteBuffer) ? calcCBVSize(size) : size;
-		buf.state = buf.targetState = COPY_DEST;
+		buf.state = buf.targetState = COMMON;
 		buf.res = allocGPU(bufSize, DEFAULT, COMMON,  m.flags.has(ReadWriteBuffer));
 		if( buf.res == null )
 			return null;
@@ -2516,6 +2523,18 @@ class DX12Driver extends h3d.impl.Driver {
 	function updateBuffer( b : ResourceData, bytes : hl.Bytes, startByte : Int, bytesCount : Int ) {
 		if( hasDeviceError ) return;
 		if( b == null ) throw "Updating buffer which was not allocated";
+		if( b.state == COMMON && b.targetState == COMMON ) {
+			while( bytesCount > 0 ) {
+				var pos = allocCopy(bytesCount, 16, hxd.Math.imin(bytesCount, COPY_BUFFER_SIZE >> 6));
+				var size = copySize;
+				copyRingPtr.blit(pos, bytes, 0, size);
+				frame.copyCommandList.copyBufferRegion(b.res, startByte, copyRing, pos, size);
+				bytes = bytes.offset(size);
+				startByte += size;
+				bytesCount -= size;
+			}
+			return;
+		}
 		var alloc = allocDynamicBuffer(bytes, bytesCount);
 		transition(b, COPY_DEST);
 		flushTransitions();
