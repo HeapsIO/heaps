@@ -3455,6 +3455,7 @@ class DX12Driver extends h3d.impl.Driver {
 		pass.depthClamp = depthClamp || useDepthClamp;
 		pipelineBuilder.selectMaterial(pass);
 		pass.depthClamp = depthClamp;
+		currentPass = pass;
 		var st = pass.stencil;
 		if( st != null && curStencilRef != st.reference ) {
 			curStencilRef = st.reference;
@@ -3779,7 +3780,7 @@ class DX12Driver extends h3d.impl.Driver {
 	// --- DRAW etc.
 
 	override function draw( ibuf : Buffer, startIndex : Int, ntriangles : Int ) {
-		if ( (tmp.rect.right - tmp.rect.left) <= 0 || (tmp.rect.bottom - tmp.rect.top) <= 0 )
+		if ( currentPass.culling == Both || (tmp.rect.right - tmp.rect.left) <= 0 || (tmp.rect.bottom - tmp.rect.top) <= 0 )
 			return;
 
 		rebindStaleTables();
@@ -3795,7 +3796,7 @@ class DX12Driver extends h3d.impl.Driver {
 	}
 
 	override function drawInstanced(ibuf:Buffer, commands:InstanceBuffer) {
-		if ( (tmp.rect.right - tmp.rect.left) <= 0 || (tmp.rect.bottom - tmp.rect.top) <= 0 )
+		if ( currentPass.culling == Both || (tmp.rect.right - tmp.rect.left) <= 0 || (tmp.rect.bottom - tmp.rect.top) <= 0 )
 			return;
 
 		rebindStaleTables();
