@@ -148,7 +148,7 @@ class DxFrame {
 	#if (hldx >= version("2.0.0"))
 	public var aftermath : AftermathContext;
 	#end
-	public var texHandlesToRelease : Array<h3d.mat.TextureHandle> = [];
+	public var texHandlesToRelease : Array<Int> = [];
 	public var bufHandlesToRelease : Array<h3d.BufferHandle> = [];
 	public var srvHeap : ScratchHeap;
 	public var samplerHeap : ScratchHeap;
@@ -1122,12 +1122,9 @@ class DX12Driver extends h3d.impl.Driver {
 		var errorTexSampler = getCpuSampler(errorTex);
 		var errorTexView = getCpuTexView(errorTex);
 		while( frame.texHandlesToRelease.length > 0 ) {
-			var h = frame.texHandlesToRelease.pop();
-			if ( h.handle != -1 && h.texture.t == null ) {
-				Driver.copyDescriptorsSimple(1, bindlessSrvHeap.getCpuAddressAt(h.handle.low), errorTexView, CBV_SRV_UAV);
-				bindlessSrvHeap.disposeIndex(h.handle.low);
-				h.handle = -1;
-			}
+			var index = frame.texHandlesToRelease.pop();
+			Driver.copyDescriptorsSimple(1, bindlessSrvHeap.getCpuAddressAt(index), errorTexView, CBV_SRV_UAV);
+			bindlessSrvHeap.disposeIndex(index);
 		}
 		while( frame.bufHandlesToRelease.length > 0 ) {
 			var h = frame.bufHandlesToRelease.pop();
@@ -2767,13 +2764,12 @@ class DX12Driver extends h3d.impl.Driver {
 		}
 		disposeTextureViews(t.t);
 		var handles = textureHandles.get(t);
-		if ( handles != null ) {
-			for ( h in handles ){
-				if ( t.realloc == null ){
-					frame.texHandlesToRelease.push(h);
-					textureHandles.remove(t);
-				}
+		if ( handles != null && t.realloc == null ) {
+			for ( h in handles ) {
+				frame.texHandlesToRelease.push(h.handle.low);
+				h.handle = -1;
 			}
+			textureHandles.remove(t);
 		}
 		t.t = null;
 	}
@@ -3451,7 +3447,7 @@ class DX12Driver extends h3d.impl.Driver {
 		for( h in handles ) {
 			var t = h.texture;
 			if ( h.handle == -1 )
-				throw "Handle is invalid";
+				throw 'Handle of disposed texture $t ${t.format} is still in use';
 			if( t != null && t.t == null && t.realloc != null ) {
 				var s = currentShader;
 				t.alloc();

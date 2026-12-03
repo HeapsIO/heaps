@@ -120,7 +120,7 @@ class VkFrame {
 	public var asyncReads : Array<AsyncRead> = [];
 	public var bindlessSet : DescriptorSet;
 	public var bindlessDirty : Array<Int> = [];
-	public var texHandlesToRelease : Array<h3d.mat.TextureHandle> = [];
+	public var texHandlesToRelease : Array<Int> = [];
 	public var bufHandlesToRelease : Array<h3d.BufferHandle> = [];
 	public function new() {
 	}
@@ -998,11 +998,8 @@ class VulkanDriver extends h3d.impl.Driver {
 	}
 
 	function beginBindlessFrame() {
-		for( h in frame.texHandlesToRelease )
-			if( h.handle != -1 && h.texture.t == null ) {
-				bindlessTextures.release(h.handle.low);
-				h.handle = -1;
-			}
+		for( index in frame.texHandlesToRelease )
+			bindlessTextures.release(index);
 		frame.texHandlesToRelease = [];
 		for( h in frame.bufHandlesToRelease ) {
 			bindlessBuffers.release(h.handle);
@@ -1084,14 +1081,16 @@ class VulkanDriver extends h3d.impl.Driver {
 	function releaseTextureHandles( t : h3d.mat.Texture ) {
 		var handles = textureHandles.get(t);
 		if( handles == null || t.realloc != null || frame == null ) return;
-		for( h in handles )
-			frame.texHandlesToRelease.push(h);
+		for( h in handles ) {
+			frame.texHandlesToRelease.push(h.handle.low);
+			h.handle = -1;
+		}
 		textureHandles.remove(t);
 	}
 
 	function selectTextureHandle( h : h3d.mat.TextureHandle ) {
 		if( h.handle == -1 )
-			throw "Handle is invalid";
+			throw 'Handle of disposed texture ${h.texture} ${h.texture.format} is still in use';
 		var t = h.texture;
 		if( t.t == null && t.realloc != null ) {
 			var s = currentShader;
