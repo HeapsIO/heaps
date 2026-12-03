@@ -165,7 +165,8 @@ class CacheFile extends Cache {
 			var shgraph : hrt.shgraph.ShaderGraph = try cast hxd.res.Loader.currentInstance.load(name).toPrefab().load() catch( e : hxd.res.NotFound ) null;
 			if (shgraph == null)
 				return null;
-			return shgraph.makeShaderInstance();
+			// no param init : it would load the textures
+			return new hxsl.DynamicShader(shgraph.compile({}).shader);
 			#else
 			return null;
 			#end
