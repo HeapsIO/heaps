@@ -273,6 +273,10 @@ class Skin extends MultiMaterial {
 	override function onRemove() {
 		super.onRemove();
 		disposeBuffers();
+		if( jointsGraphics != null ) {
+			jointsGraphics.remove();
+			jointsGraphics = null;
+		}
 	}
 
 	override function addBoundsRec( b : h3d.col.Bounds, relativeTo : h3d.Matrix ) {
