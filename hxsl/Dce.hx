@@ -23,8 +23,6 @@ private class VarDeps {
 	public var adeps : Array<VarRel>;
 	public function new(v) {
 		this.v = v;
-		deps = new Map();
-		adeps = [];
 	}
 }
 
@@ -41,7 +39,8 @@ private class WriteTo {
 	}
 	public function pop() {
 		vars.pop();
-		bits.pop();
+		// pop() would box the returned Int
+		bits.resize(bits.length - 1);
 	}
 	public function append( v: VarDeps, b : Int ) {
 		for( i => v2 in vars )
@@ -64,12 +63,14 @@ class Dce {
 	var markAsKeep : Bool;
 	var checkBranchesFun : TExpr -> Void;
 	var checkCurFun : TExpr -> Void;
+	var mapExprVarFun : TExpr -> TExpr;
 	var curWriteTo : WriteTo;
 	var curIsAffected : WriteTo;
 
 	public function new() {
 		checkBranchesFun = this.checkBranches; // prevent recreation of instance closure
 		checkCurFun = this.checkCur;
+		mapExprVarFun = e -> mapExpr(e, true);
 	}
 
 	function checkCur( e : TExpr ) {
@@ -158,6 +159,7 @@ class Dce {
 		bits &= ~v.used;
 		debug(varName(v.v,bits)+" is used");
 		v.used |= bits;
+		if( v.adeps == null ) return;
 		for( d in v.adeps ) {
 			var mask = makeFieldsBits(15, bits);
 			if( d.fields & mask != 0 )
@@ -184,6 +186,10 @@ class Dce {
 					markAsKeep = true;
 				}
 				continue;
+			}
+			if( w.deps == null ) {
+				w.deps = new Map();
+				w.adeps = [];
 			}
 			var d = w.deps.get(v.id);
 			if( d == null ) {
@@ -347,16 +353,21 @@ class Dce {
 	function mapExpr( e : TExpr, isVar ) : TExpr {
 		switch( e.e ) {
 		case TBlock(el):
-			var out = [];
-			var count = 0;
-			for( e in el ) {
-				var isVar = isVar && count == el.length - 1;
-				var e = mapExpr(e, isVar);
-				if( e.hasSideEffect() || isVar )
-					out.push(e);
-				count++;
+			var out : Array<TExpr> = null;
+			for( i in 0...el.length ) {
+				var e1 = el[i];
+				var isVar = isVar && i == el.length - 1;
+				var e2 = mapExpr(e1, isVar);
+				var keep = isVar || e2.hasSideEffect();
+				if( out == null ) {
+					if( keep && e2 == e1 )
+						continue;
+					out = el.slice(0, i);
+				}
+				if( keep )
+					out.push(e2);
 			}
-			return { e : TBlock(out), p : e.p, t : e.t };
+			return out == null ? e : { e : TBlock(out), p : e.p, t : e.t };
 		case TVarDecl(v,e2) | TBinop(OpAssign | OpAssignOp(_), { e : (TVar(v) | TSwiz( { e : TVar(v) }, _) | TArray( { e : TVar(v) }, _)) }, e2) if( get(v).used == 0 ):
 			return (e2 != null && e2.hasSideEffect()) ? mapExpr(e2, false) : { e : TConst(CNull), t : e.t, p : e.p };
 		case TBinop(OpAssign | OpAssignOp(_), { e : TSwiz( { e : TVar(v) }, swiz) }, e2) if( get(v).used & swizBits(swiz) == 0 ):
@@ -382,33 +393,41 @@ class Dce {
 		case TCall({ e : TGlobal(ResolveSampler|ResolveBuffer)}, [handle, { e : TVar(v)}]):
 			if (get(v).used == 0)
 				return { e : TConst(CNull), t : e.t, p : e.p };
-			return e.map(function(e) return mapExpr(e,true));
-		case TIf(e, econd, eelse):
-			var e = mapExpr(e, true);
-			var econd = mapExpr(econd, isVar);
-			var eelse = eelse == null ? null : mapExpr(eelse, isVar);
-			if( !isVar && !econd.hasSideEffect() && (eelse == null || !eelse.hasSideEffect()) )
-				return { e : TConst(CNull), t : e.t, p : e.p };
-			return { e : TIf(e, econd, eelse), p : e.p, t : e.t };
+			return e.mapOpt(mapExprVarFun);
+		case TIf(e1, econd, eelse):
+			var e2 = mapExpr(e1, true);
+			var econd2 = mapExpr(econd, isVar);
+			var eelse2 = eelse == null ? null : mapExpr(eelse, isVar);
+			if( !isVar && !econd2.hasSideEffect() && (eelse2 == null || !eelse2.hasSideEffect()) )
+				return { e : TConst(CNull), t : e2.t, p : e2.p };
+			if( e2 == e1 && econd2 == econd && eelse2 == eelse )
+				return e;
+			return { e : TIf(e2, econd2, eelse2), p : e2.p, t : e2.t };
 		case TFor(v, it, loop):
-			var it = mapExpr(it, true);
-			var loop = mapExpr(loop, false);
-			if( !loop.hasSideEffect() )
+			var it2 = mapExpr(it, true);
+			var loop2 = mapExpr(loop, false);
+			if( !loop2.hasSideEffect() )
 				return { e : TConst(CNull), t : e.t, p : e.p };
-			return { e : TFor(v, it, loop), p : e.p, t : e.t };
-		case TWhile(e, loop, normalWhile):
-			var e = mapExpr(e, true);
-			var loop = mapExpr(loop, isVar);
-			if( !loop.hasSideEffect() )
-				return { e : TConst(CNull), t : e.t, p : e.p };
-			return { e : TWhile(e, loop, normalWhile), p : e.p, t : e.t };
+			if( it2 == it && loop2 == loop )
+				return e;
+			return { e : TFor(v, it2, loop2), p : e.p, t : e.t };
+		case TWhile(e1, loop, normalWhile):
+			var e2 = mapExpr(e1, true);
+			var loop2 = mapExpr(loop, isVar);
+			if( !loop2.hasSideEffect() )
+				return { e : TConst(CNull), t : e2.t, p : e2.p };
+			if( e2 == e1 && loop2 == loop )
+				return e;
+			return { e : TWhile(e2, loop2, normalWhile), p : e2.p, t : e2.t };
 		case TMeta(m, args, em):
-			var em = mapExpr(em, isVar);
-			if( !isVar && !em.hasSideEffect() )
+			var em2 = mapExpr(em, isVar);
+			if( !isVar && !em2.hasSideEffect() )
 				return { e : TConst(CNull), t : e.t, p : e.p };
-			return { e : TMeta(m, args, em), t : e.t, p : e.p };
+			if( em2 == em )
+				return e;
+			return { e : TMeta(m, args, em2), t : e.t, p : e.p };
 		default:
-			return e.map(function(e) return mapExpr(e,true));
+			return e.mapOpt(mapExprVarFun);
 		}
 	}
 

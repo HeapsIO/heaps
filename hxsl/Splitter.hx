@@ -245,12 +245,12 @@ class Splitter {
 			v2 == null ? e : { e : TVar(v2), t : e.t, p : e.p };
 		case TVarDecl(v, init):
 			var v2 = varMap.get(v);
-			v2 == null ? e.map(mapVarsFun) : { e : TVarDecl(v2,init == null ? null : mapVars(init)), t : e.t, p : e.p };
+			v2 == null ? e.mapOpt(mapVarsFun) : { e : TVarDecl(v2,init == null ? null : mapVars(init)), t : e.t, p : e.p };
 		case TFor(v, it, loop):
 			var v2 = varMap.get(v);
-			v2 == null ? e.map(mapVarsFun) : { e : TFor(v2,mapVars(it),mapVars(loop)), t : e.t, p : e.p };
+			v2 == null ? e.mapOpt(mapVarsFun) : { e : TFor(v2,mapVars(it),mapVars(loop)), t : e.t, p : e.p };
 		default:
-			e.map(mapVarsFun);
+			e.mapOpt(mapVarsFun);
 		}
 	}
 
@@ -307,9 +307,10 @@ class Splitter {
 			var lastK : Int = varNamesKByPrefix.get(prefix);
 			if( k <= lastK )
 				k = lastK + 1;
-			while( varNames.exists(prefix + k) )
-				k++;
-			v.name = prefix + k;
+			var name = prefix + k;
+			while( varNames.exists(name) )
+				name = prefix + (++k);
+			v.name = name;
 			varNamesKByPrefix.set(prefix, k);
 		}
 		varNames.set(v.name, v);

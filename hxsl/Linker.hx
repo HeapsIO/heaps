@@ -70,6 +70,7 @@ class Linker {
 	var curShader : ShaderInfos;
 	var shaders : Array<ShaderInfos>;
 	var varIdMap : Map<Int,Int>;
+	var allocCache : Map<Int,AllocatedVar>;
 	var locals : Map<Int,Bool>;
 	var curInstance : Int;
 	var mode : hxsl.RuntimeShader.LinkMode;
@@ -121,6 +122,15 @@ class Linker {
 	}
 
 	function allocVar( v : TVar, p : Position, ?shaderName : String, ?path : String, ?parent : AllocatedVar ) : AllocatedVar {
+		var a = allocCache.get(v.id);
+		if( a == null ) {
+			a = doAllocVar(v, p, shaderName, path, parent);
+			allocCache.set(v.id, a);
+		}
+		return a;
+	}
+
+	function doAllocVar( v : TVar, p : Position, ?shaderName : String, ?path : String, ?parent : AllocatedVar ) : AllocatedVar {
 		if( v.parent != null && parent == null ) {
 			parent = allocVar(v.parent, p, shaderName);
 			var p = parent.v;
@@ -297,7 +307,7 @@ class Linker {
 			return { e : TCall({ e : TGlobal(ResolveBuffer),  t : TFun([]), p : e.p }, [handle, { e : TVar(v.v), t : v.v.type, p : e.p }] ), t : e.t, p : e.p };
 		default:
 		}
-		return e.map(mapExprVarFun);
+		return e.mapOpt(mapExprVarFun);
 	}
 
 	function mapSyntaxWrite( e : TExpr ) : TExpr {
@@ -412,6 +422,7 @@ class Linker {
 		debug("---------------------- LINKING -----------------------");
 		varMap = new Map();
 		varIdMap = new Map();
+		allocCache = new Map();
 		allVars = new Array();
 		shaders = [];
 		locals = new Map();
@@ -439,12 +450,7 @@ class Linker {
 					if ( v2.v.kind == Param && !isBatchParam )
 						v2.v.kind = Local;
 					if ( v.kind == Local ) {
-						if ( v2.v.qualifiers == null )
-							v2.v.qualifiers = [];
-						#if heaps_compact_mem
-						else
-							v2.v.qualifiers = v2.v.qualifiers.copy();
-						#end
+						v2.v.qualifiers = v2.v.qualifiers == null ? [] : v2.v.qualifiers.copy();
 						var qualifier = isBatchParam ? Flat : NoVar;
 						if ( !v2.v.hasQualifier(qualifier) )
 							v2.v.qualifiers.push(qualifier);

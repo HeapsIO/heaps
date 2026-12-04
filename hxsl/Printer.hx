@@ -10,8 +10,12 @@ class Printer {
 		this.varId = varId;
 	}
 
-	inline function add(v:Dynamic) {
-		buffer.add(v);
+	inline function add( s : String ) {
+		#if hl
+		@:privateAccess buffer.__add(s.bytes, 0, s.length << 1);
+		#else
+		buffer.add(s);
+		#end
 	}
 
 	public function shaderString( s : ShaderData ) {
@@ -51,8 +55,9 @@ class Printer {
 
 	function addVar( v : TVar, defKind : VarKind, tabs = "", ?parent : TVar ) {
 		if( v.qualifiers != null ) {
-			for( q in v.qualifiers )
-				add("@" + (switch( q ) {
+			for( q in v.qualifiers ) {
+				add("@");
+				add(switch( q ) {
 				case Const(max): "const" + (max == null ? "" : "("+max+")");
 				case Private: "private";
 				case Nullable: "nullable";
@@ -70,7 +75,9 @@ class Printer {
 				case Flat: "flat";
 				case NoVar: "noVar";
 				case Enum(path, _): "enum(" + path + ")";
-				}) + " ");
+				});
+				add(" ");
+			}
 		}
 		if( v.kind != defKind )
 			switch( v.kind ) {
@@ -89,9 +96,10 @@ class Printer {
 			case Output:
 				add("@output ");
 			}
-		if( parent != null && v.parent == parent )
-			add(v.name + (varId?"@" + v.id:""));
-		else {
+		if( parent != null && v.parent == parent ) {
+			add(v.name);
+			if( varId ) add("@" + v.id);
+		} else {
 			add("var ");
 			addVarName(v);
 		}
@@ -139,13 +147,13 @@ class Printer {
 	static var SWIZ = ["x", "y", "z", "w"];
 
 	function addConst( c : Const ) {
-		add(switch(c) {
-		case CNull: "null";
-		case CBool(b): b;
-		case CInt(i): i;
-		case CFloat(f): f;
-		case CString(s): '"' + s + '"';
-		});
+		switch(c) {
+		case CNull: add("null");
+		case CBool(b): buffer.add(b);
+		case CInt(i): buffer.add(i);
+		case CFloat(f): buffer.add(f);
+		case CString(s): add('"'); add(s); add('"');
+		}
 	}
 
 	function addExpr( e : TExpr, tabs : String ) : Void {
@@ -232,13 +240,16 @@ class Printer {
 			add("{");
 			tabs += "\t";
 			for( e in el ) {
-				add("\n" + tabs);
+				add("\n");
+				add(tabs);
 				addExpr(e,tabs);
 				add(";");
 			}
 			tabs = tabs.substr(1);
-			if( el.length > 0 )
-				add("\n" + tabs);
+			if( el.length > 0 ) {
+				add("\n");
+				add(tabs);
+			}
 			add("}");
 		case TUnop(op, e):
 			add(switch( op ) {
@@ -252,7 +263,9 @@ class Printer {
 			addExpr(e, tabs);
 		case TBinop(op, e1, e2):
 			addExpr(e1, tabs);
-			add(" "+opStr(op)+" ");
+			add(" ");
+			add(opStr(op));
+			add(" ");
 			addExpr(e2, tabs);
 		case TArray(e1, e2):
 			addExpr(e1,tabs);
