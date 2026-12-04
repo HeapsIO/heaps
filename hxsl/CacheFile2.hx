@@ -30,12 +30,16 @@ class CacheFile2Loader {
 	var slistsBatch : Array<ShaderList> = [];
 	var slistsCompute : Array<ShaderList> = [];
 	var rtMap : Map<String, { rt : RuntimeShader, sl : hxsl.ShaderList }> = [];
+	var linked = 0;
 	#if heaps_mt_hxsl_cache
-	var workThread : sys.thread.Thread;
 	var event : haxe.MainLoop.MainEvent = null;
-	var rtMapReady : Bool = false;
-	var bcListsReady : Bool = false;
-	var linkDone : Bool = false;
+	var workMutex : sys.thread.Mutex;
+	var jobs : Array<{ sl : ShaderList, mode : RuntimeShader.LinkMode, sign : String }>;
+	var jobIndex = 0;
+	var jobsPhase = 0;
+	var running = 0;
+	var threads = 0;
+	var aborted = false;
 	#end
 
 	public function new( cache : CacheFile2 ) {
@@ -85,88 +89,122 @@ class CacheFile2Loader {
 		}
 
 		#if heaps_mt_hxsl_cache
-		workThread = sys.thread.Thread.create(function() {
-			try {
-				threadLoop();
-			} catch( e ) {
-				Sys.println("[CacheFile2] Preload aborted: " + e.toString());
-				bcListsReady = true;
-				linkDone = true;
-				rtMapReady = true;
-			}
-		});
-		workThread.name = "CacheFile2Loader";
+		workMutex = new sys.thread.Mutex();
+		jobs = [for( l in slistsDefault ) { sl : l.sl, mode : Default, sign : l.sign }];
+		for( sl in slistsCompute )
+			jobs.push({ sl : sl, mode : Compute, sign : null });
+		var count = jobs.length == 0 && rtInfosBatch.length == 0 ? 0 : CacheFile2.THREADS;
+		threads = count;
+		running = count;
+		for( i in 0...count ) {
+			var t = sys.thread.Thread.create(workerLoop);
+			t.name = "CacheFile2Loader";
+		}
 		event = haxe.MainLoop.add(update);
 		#else
 		cache.preloading = true;
-		threadLoop();
+		for( l in slistsDefault ) {
+			var rts = link(l.sl, Default);
+			if( rts != null )
+				rtMap.set(l.sign, { rt : rts, sl : l.sl });
+		}
+		for( sl in slistsCompute )
+			link(sl, Compute);
+		buildBatchShaders();
+		for( sl in slistsBatch )
+			link(sl, Batch);
 		cache.preloading = false;
 		if( this.onDone != null )
 			this.onDone();
 		#end
 	}
 
-	function threadLoop() {
-		var driver = h3d.Engine.getCurrent()?.driver;
-		var linked = 0;
-		var total = rtInfosDefault.length + rtInfosBatch.length + rtInfosCompute.length;
-		function link( sl : ShaderList, mode : RuntimeShader.LinkMode ) {
-			if( CacheFile2.onPreloadProgress != null )
-				CacheFile2.onPreloadProgress(++linked, total);
-			var rts = try cache.link(sl, mode) catch( e ) {
-				Sys.println("[CacheFile2] Failed to link " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
-				return null;
-			}
-			try driver?.warmupShader(rts) catch( e ) {
-				Sys.println("[CacheFile2] Failed to compile " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
-			}
-			return rts;
+	function link( sl : ShaderList, mode : RuntimeShader.LinkMode ) {
+		if( CacheFile2.onPreloadProgress != null ) {
+			var total = rtInfosDefault.length + rtInfosBatch.length + rtInfosCompute.length;
+			#if heaps_mt_hxsl_cache
+			workMutex.acquire();
+			var n = ++linked;
+			workMutex.release();
+			#else
+			var n = ++linked;
+			#end
+			CacheFile2.onPreloadProgress(n, total);
 		}
-
-		// Link ShaderList Default
-		for( l in slistsDefault ) {
-			var rts = link(l.sl, Default);
-			if( rts != null )
-				rtMap.set(l.sign, { rt : rts, sl : l.sl });
+		var rts = try cache.link(sl, mode) catch( e ) {
+			Sys.println("[CacheFile2] Failed to link " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
+			return null;
 		}
-
-		// Link ShaderList Compute
-		for( sl in slistsCompute )
-			link(sl, Compute);
-
-		#if heaps_mt_hxsl_cache
-		rtMapReady = true;
-		while( !bcListsReady ) {
-			Sys.sleep(0.1);
+		try h3d.Engine.getCurrent()?.driver?.warmupShader(rts) catch( e ) {
+			Sys.println("[CacheFile2] Failed to compile " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
 		}
-		#else
-		buildBatchShaders();
-		#end
-
-		// Link ShaderList Batch
-		for( sl in slistsBatch )
-			link(sl, Batch);
-
-		#if heaps_mt_hxsl_cache
-		linkDone = true;
-		#end
+		return rts;
 	}
 
 	#if heaps_mt_hxsl_cache
+	function workerLoop() {
+		var phase = 0;
+		while( phase < 2 ) {
+			workMutex.acquire();
+			if( aborted ) {
+				// still counted in the phase it has not finished
+				if( jobsPhase == phase ) running--;
+				workMutex.release();
+				return;
+			}
+			var job = null;
+			if( jobsPhase == phase ) {
+				if( jobIndex < jobs.length )
+					job = jobs[jobIndex++];
+				else {
+					running--;
+					phase++;
+				}
+			}
+			workMutex.release();
+			if( job == null ) {
+				if( phase < 2 && jobsPhase < phase )
+					Sys.sleep(0.005);
+				continue;
+			}
+			try {
+				var rts = link(job.sl, job.mode);
+				if( rts != null && job.sign != null ) {
+					workMutex.acquire();
+					rtMap.set(job.sign, { rt : rts, sl : job.sl });
+					workMutex.release();
+				}
+			} catch( e ) {
+				Sys.println("[CacheFile2] Preload aborted: " + e.toString());
+				workMutex.acquire();
+				aborted = true;
+				running--;
+				workMutex.release();
+				return;
+			}
+		}
+	}
+
 	function update() {
-		if( !rtMapReady )
+		workMutex.acquire();
+		var busy = running > 0;
+		workMutex.release();
+		if( busy )
 			return;
-		if( !bcListsReady ) {
+		if( jobsPhase == 0 && !aborted && threads > 0 ) {
 			buildBatchShaders();
-			bcListsReady = true;
+			workMutex.acquire();
+			jobs = [for( sl in slistsBatch ) { sl : sl, mode : Batch, sign : null }];
+			jobIndex = 0;
+			running = threads;
+			jobsPhase = 1;
+			workMutex.release();
 			return;
 		}
-		if( linkDone ) {
-			if( this.onDone != null )
-				this.onDone();
-			event.stop();
-			event = null;
-		}
+		if( this.onDone != null )
+			this.onDone();
+		event.stop();
+		event = null;
 	}
 	#end
 
@@ -286,6 +324,9 @@ class CacheFile2 extends Cache {
 	static var LOAD_TIME : Float = 0.0;
 	public static var VERSION = 1;
 	public static var onPreloadProgress : (linked : Int, total : Int) -> Void;
+	#if heaps_mt_hxsl_cache
+	public static var THREADS = 2;
+	#end
 
 	var file : String;
 	var outFile : String;
