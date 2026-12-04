@@ -1,7 +1,7 @@
 package h3d.prim;
 import h3d.col.Point;
 
-class Cylinder extends Quads {
+class Cylinder extends Polygon {
 
 	var ray : Float;
 	var height : Float;
@@ -14,7 +14,8 @@ class Cylinder extends Quads {
 		this.centered = centered;
 
 		var pts = new Array();
-		var normals = new Array();
+		var idx = new hxd.IndexBuffer();
+		normals = [];
 		var ds = Math.PI * 2 / segs;
 		this.segs = segs;
 		var z0 = getMinZ();
@@ -35,12 +36,23 @@ class Cylinder extends Quads {
 			normals.push(n1);
 			normals.push(n0.clone());
 			normals.push(n1.clone());
+
+			var k = s << 2;
+			idx.push(k);
+			idx.push(k + 1);
+			idx.push(k + 2);
+			idx.push(k + 2);
+			idx.push(k + 1);
+			idx.push(k + 3);
 		}
-		super(pts,normals);
+		super(pts, idx);
 	}
 
 	override public function getCollider() : h3d.col.Collider {
 		return new h3d.col.Cylinder(new h3d.col.Point(0, 0, getMinZ()), new h3d.col.Point(0, 0, getMaxZ()), ray);
+	}
+
+	override function addNormals() {
 	}
 
 	override function addUVs() {
