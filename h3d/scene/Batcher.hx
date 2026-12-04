@@ -122,6 +122,7 @@ class Batcher extends h3d.scene.Object {
 
 	var renderer : h3d.scene.Renderer;
 	var globalShaders : Map<String, Array<hxsl.Shader>>;
+	var cullEvent : String;
 
 	static inline var MAX_SHADOW_CASCADES = 4;
 	var cascadeMap : h3d.pass.CascadeShadowMap;
@@ -310,9 +311,17 @@ class Batcher extends h3d.scene.Object {
 	public function emitGPU(ctx : h3d.scene.RenderContext) {
 		if ( !batchFlags.has(ManualEmitGPU) )
 			throw "Can't call emitGPU without flag ManualEmitGPU";
+		beginCullEvent(ctx);
 		for ( b in batches )
 			b.emitGPU(ctx);
 		ctx.memoryBarrier();
+		ctx.engine.driver.endEvent();
+	}
+
+	function beginCullEvent( ctx : h3d.scene.RenderContext ) {
+		if ( cullEvent == null )
+			cullEvent = "Cull " + (name ?? "Batcher");
+		ctx.engine.driver.beginEvent(cullEvent);
 	}
 
 	override function emit( ctx : h3d.scene.RenderContext ) {
@@ -345,11 +354,15 @@ class Batcher extends h3d.scene.Object {
 		}
 
 		var doDispatch = !batchFlags.has(ManualEmitGPU);
+		if ( doDispatch )
+			beginCullEvent(ctx);
 		for ( batchID => b in batches )
 			b.emit(ctx, batchID, doDispatch);
 
-		if ( doDispatch )
+		if ( doDispatch ) {
 			ctx.memoryBarrier();
+			ctx.engine.driver.endEvent();
+		}
 	}
 
 	override function draw(ctx : h3d.scene.RenderContext ) {
