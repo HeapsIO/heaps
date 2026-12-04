@@ -136,6 +136,12 @@ class System {
 		}
 	}
 
+	static var _isAI : Null<Bool>;
+	public static function isAI() : Bool {
+		if( _isAI == null ) _isAI = js.Syntax.code("typeof process != 'undefined' && process.env != null && process.env.AI_AGENT != null");
+		return _isAI;
+	}
+
 	public static function getDeviceName() : String {
 		return "Unknown";
 	}

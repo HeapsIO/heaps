@@ -119,6 +119,9 @@ class Window {
 		#if hlvk
 		sdlFlags |= sdl.Window.SDL_WINDOW_VULKAN;
 		#end
+		#if (hlsdl >= version("2.0.0"))
+		if (flags != null && flags.background) sdlFlags |= sdl.Window.HL_WINDOW_NO_ACTIVATE;
+		#end
 		window = new sdl.Window(title, width, height, sdl.Window.SDL_WINDOWPOS_CENTERED, sdl.Window.SDL_WINDOWPOS_CENTERED, sdlFlags);
 		this.windowWidth = window.width;
 		this.windowHeight = window.height;
