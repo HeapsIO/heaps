@@ -40,6 +40,12 @@ class CacheFile2Loader {
 	var running = 0;
 	var threads = 0;
 	var aborted = false;
+	var psoMutex : sys.thread.Mutex;
+	var psoQueue : Array<RuntimeShader> = [];
+	var psoIndex = 0;
+	var psoThreads = 0;
+	var psoRunning = 0;
+	var linkDone = false;
 	#end
 
 	public function new( cache : CacheFile2 ) {
@@ -93,12 +99,19 @@ class CacheFile2Loader {
 		jobs = [for( l in slistsDefault ) { sl : l.sl, mode : Default, sign : l.sign }];
 		for( sl in slistsCompute )
 			jobs.push({ sl : sl, mode : Compute, sign : null });
-		var count = jobs.length == 0 && rtInfosBatch.length == 0 ? 0 : CacheFile2.THREADS;
+		var count = jobs.length == 0 && rtInfosBatch.length == 0 ? 0 : hxd.Math.imax(1, CacheFile2.LINK_THREADS);
 		threads = count;
 		running = count;
+		psoMutex = new sys.thread.Mutex();
+		psoThreads = count == 0 ? 0 : CacheFile2.PSO_THREADS;
+		psoRunning = psoThreads;
 		for( i in 0...count ) {
 			var t = sys.thread.Thread.create(workerLoop);
 			t.name = "CacheFile2Loader";
+		}
+		for( i in 0...psoThreads ) {
+			var t = sys.thread.Thread.create(psoLoop);
+			t.name = "CacheFile2Pipelines";
 		}
 		event = haxe.MainLoop.add(update);
 		#else
@@ -135,9 +148,22 @@ class CacheFile2Loader {
 			Sys.println("[CacheFile2] Failed to link " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
 			return null;
 		}
-		try h3d.Engine.getCurrent()?.driver?.warmupShader(rts) catch( e ) {
+		#if heaps_mt_hxsl_cache
+		var pipelines = psoThreads == 0;
+		#else
+		var pipelines = true;
+		#end
+		try h3d.Engine.getCurrent()?.driver?.warmupShader(rts, true, pipelines) catch( e ) {
 			Sys.println("[CacheFile2] Failed to compile " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
+			return rts;
 		}
+		#if heaps_mt_hxsl_cache
+		if( !pipelines ) {
+			psoMutex.acquire();
+			psoQueue.push(rts);
+			psoMutex.release();
+		}
+		#end
 		return rts;
 	}
 
@@ -185,6 +211,27 @@ class CacheFile2Loader {
 		}
 	}
 
+	function psoLoop() {
+		var driver = h3d.Engine.getCurrent()?.driver;
+		while( true ) {
+			psoMutex.acquire();
+			var rt = psoIndex < psoQueue.length ? psoQueue[psoIndex++] : null;
+			var done = rt == null && linkDone;
+			if( done )
+				psoRunning--;
+			psoMutex.release();
+			if( done )
+				return;
+			if( rt == null ) {
+				Sys.sleep(0.002);
+				continue;
+			}
+			try driver?.warmupShader(rt, false, true) catch( e ) {
+				Sys.println("[CacheFile2] Failed to create pipelines for " + rt.spec.signature + ": " + e.toString());
+			}
+		}
+	}
+
 	function update() {
 		workMutex.acquire();
 		var busy = running > 0;
@@ -201,6 +248,13 @@ class CacheFile2Loader {
 			workMutex.release();
 			return;
 		}
+		psoMutex.acquire();
+		linkDone = true;
+		busy = psoRunning > 0;
+		psoMutex.release();
+		if( busy )
+			return;
+		psoQueue = null;
 		if( this.onDone != null )
 			this.onDone();
 		event.stop();
@@ -325,7 +379,8 @@ class CacheFile2 extends Cache {
 	public static var VERSION = 1;
 	public static var onPreloadProgress : (linked : Int, total : Int) -> Void;
 	#if heaps_mt_hxsl_cache
-	public static var THREADS = 2;
+	public static var LINK_THREADS = 1;
+	public static var PSO_THREADS = 1;
 	#end
 
 	var file : String;

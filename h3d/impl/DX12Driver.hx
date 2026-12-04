@@ -2208,7 +2208,7 @@ class DX12Driver extends h3d.impl.Driver {
 		return { sign : sign, registers : regs, params : params, paramsCount : paramsCount, ranges : ranges };
 	}
 
-	function compileShader( shader : hxsl.RuntimeShader ) : CompiledShader {
+	function compileShader( shader : hxsl.RuntimeShader, pipelines = true ) : CompiledShader {
 		#if heaps_mt_hxsl_cache
 		// data is only released once no thread is compiling, as another thread might be compiling the same shader
 		compileMutex.acquire();
@@ -2221,14 +2221,14 @@ class DX12Driver extends h3d.impl.Driver {
 		}
 		compilingCount++;
 		compileMutex.release();
-		var c = try doCompileShader(shader) catch( e : haxe.Exception ) {
+		var c = try doCompileShader(shader, pipelines) catch( e : haxe.Exception ) {
 			endCompile(null, null);
 			throw e;
 		}
 		endCompile(shader, c);
 		return c;
 		#else
-		var c = doCompileShader(shader);
+		var c = doCompileShader(shader, pipelines);
 		releaseShaderData(shader, c);
 		return c;
 		#end
@@ -2265,7 +2265,7 @@ class DX12Driver extends h3d.impl.Driver {
 	}
 	#end
 
-	function doCompileShader( shader : hxsl.RuntimeShader ) : CompiledShader {
+	function doCompileShader( shader : hxsl.RuntimeShader, pipelines : Bool ) : CompiledShader {
 		#if heaps_mt_hxsl_cache
 		compileMutex.acquire();
 		#end
@@ -2400,6 +2400,12 @@ class DX12Driver extends h3d.impl.Driver {
 		compileMutex.release();
 		#end
 
+		if( pipelines )
+			resolvePSOConfig(c);
+		return c;
+	}
+
+	function resolvePSOConfig( c : CompiledShader ) {
 		psoConfigCache?.resolveConfig(c.shader, c.inputCount, function(builder) {
 			#if heaps_mt_hxsl_cache
 			c.pipelineMutex.acquire();
@@ -2420,8 +2426,6 @@ class DX12Driver extends h3d.impl.Driver {
 			c.pipelineMutex.release();
 			#end
 		});
-
-		return c;
 	}
 
 	function disposeResource( r : ResourceData ) {
@@ -3646,8 +3650,24 @@ class DX12Driver extends h3d.impl.Driver {
 		return Driver.createGraphicsPipelineState(p);
 	}
 
-	override function warmupShader( shader : hxsl.RuntimeShader) {
-		compileShader(shader);
+	override function warmupShader( shader : hxsl.RuntimeShader, compile = true, pipelines = true ) {
+		if( compile ) {
+			compileShader(shader, pipelines);
+			return;
+		}
+		if( !pipelines )
+			return;
+		#if heaps_mt_hxsl_cache
+		compileMutex.acquire();
+		var c = compiledShaders.get(shader.id);
+		compileMutex.release();
+		#else
+		var c = compiledShaders.get(shader.id);
+		#end
+		if( c == null )
+			compileShader(shader);
+		else
+			resolvePSOConfig(c);
 	}
 
 	function flushPipeline() : Bool {

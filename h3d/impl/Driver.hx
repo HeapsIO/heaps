@@ -213,7 +213,11 @@ class Driver {
 		return null;
 	}
 
-	public function warmupShader( shader : hxsl.RuntimeShader ) {
+	/**
+		Compiles the shader and/or creates its pipelines from the pipeline config cache : the two can be done by
+		different threads. Creating the pipelines compiles the shader first if needed.
+	**/
+	public function warmupShader( shader : hxsl.RuntimeShader, compile = true, pipelines = true ) {
 	}
 
 	function logImpl( str : String ) {

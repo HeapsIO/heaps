@@ -2299,7 +2299,7 @@ class VulkanDriver extends h3d.impl.Driver {
 		return regs;
 	}
 
-	function compileShader( shader : hxsl.RuntimeShader ) : CompiledShader {
+	function compileShader( shader : hxsl.RuntimeShader, pipelines = true ) : CompiledShader {
 		#if heaps_mt_hxsl_cache
 		compileMutex.acquire();
 		var c = compiledShaders.get(shader.id);
@@ -2323,7 +2323,7 @@ class VulkanDriver extends h3d.impl.Driver {
 		var created = true;
 		var c = createCompiledShader(shader, code);
 		#end
-		if( created && psoConfigCache != null && !c.isCompute )
+		if( created && pipelines && psoConfigCache != null && !c.isCompute )
 			resolvePSOConfig(c);
 		return c;
 	}
@@ -2443,8 +2443,24 @@ class VulkanDriver extends h3d.impl.Driver {
 		return c;
 	}
 
-	override function warmupShader( shader : hxsl.RuntimeShader ) {
-		compileShader(shader);
+	override function warmupShader( shader : hxsl.RuntimeShader, compile = true, pipelines = true ) {
+		if( compile ) {
+			compileShader(shader, pipelines);
+			return;
+		}
+		if( !pipelines )
+			return;
+		#if heaps_mt_hxsl_cache
+		compileMutex.acquire();
+		var c = compiledShaders.get(shader.id);
+		compileMutex.release();
+		#else
+		var c = compiledShaders.get(shader.id);
+		#end
+		if( c == null )
+			compileShader(shader);
+		else if( psoConfigCache != null && !c.isCompute )
+			resolvePSOConfig(c);
 	}
 
 	override function selectShader( shader : hxsl.RuntimeShader ) {
