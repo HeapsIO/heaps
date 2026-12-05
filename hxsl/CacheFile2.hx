@@ -415,6 +415,7 @@ class CacheFile2 extends Cache {
 		#end
 	}
 
+	var refKeys : Map<String, Bool>;
 	function set_isDirty( b : Bool ) {
 		if( isLoading )
 			return isDirty;
@@ -480,10 +481,14 @@ class CacheFile2 extends Cache {
 		var tLoadStart = haxe.Timer.stamp();
 		var loader = new CacheFile2Loader(this);
 
-		loadFile(loader, file);
-		if( outFile != file ) {
+		var refInLocal = false;
+		if( outFile == file )
+			loadFile(loader, file);
+		else {
+			refKeys = [];
+			loadFile(loader, file, k -> refKeys.set(k, true));
 			try {
-				loadFile(loader, outFile);
+				loadFile(loader, outFile, k -> if( refKeys.exists(k) ) refInLocal = true);
 			} catch( e : Dynamic ) {
 				// ignore errors for local files
 			}
@@ -495,12 +500,13 @@ class CacheFile2 extends Cache {
 			CacheFile2.LOAD_TIME = dt;
 			log('${runtimesDefault.length + runtimesBatch.length} shaders loaded in ${hxd.Math.fmt(dt)}s');
 			isLoading = false;
-			if( compiledWhileLoading )
+			// refInLocal : local file from an older version, holding a copy of the reference, rewrite it without it
+			if( compiledWhileLoading || refInLocal )
 				isDirty = true;
 		});
 	}
 
-	static function loadFile( loader : CacheFile2Loader, file : String ) : Bool {
+	static function loadFile( loader : CacheFile2Loader, file : String, ?onKey : String -> Void ) : Bool {
 		if( !sys.FileSystem.exists(file) ) {
 			return false;
 		}
@@ -527,6 +533,7 @@ class CacheFile2 extends Cache {
 			var name = lkinfo[0];
 			var vars = haxe.Unserializer.run(lkinfo[1]);
 			loader.lkInfos.push({ name : name, vars : vars });
+			if( onKey != null ) onKey("L" + name);
 		}
 
 		while( true ) {
@@ -547,6 +554,7 @@ class CacheFile2 extends Cache {
 			}
 			var params = forced.length == 0 ? null : new hxsl.Cache.BatchInstanceParams(forced);
 			loader.bcMap.set(name, { sign : sign, params : params });
+			if( onKey != null ) onKey("B" + name);
 		}
 
 		var mode : RuntimeShader.LinkMode = Default;
@@ -579,6 +587,7 @@ class CacheFile2 extends Cache {
 				sl.push({ name : name, p : priority, constBits : constBits });
 			}
 			if( sl.length != 0 ) {
+				if( onKey != null ) onKey(mode.getName() + sign);
 				switch( mode ) {
 				case Default: loader.rtInfosDefault.push({ sign : sign, sl : sl });
 				case Batch: loader.rtInfosBatch.push({ sign : sign, sl : sl });
@@ -763,9 +772,12 @@ class CacheFile2 extends Cache {
 	function _save() {
 		var out = new haxe.io.BytesOutput();
 		out.writeString('CF2-$VERSION\n', UTF8);
+		inline function isRef( key : String ) return refKeys != null && refKeys.exists(key);
 
 		linkers.sort((l1, l2) -> Reflect.compare(l1.name, l2.name));
 		for( lk in linkers ) {
+			if( isRef("L" + lk.name) )
+				continue;
 			var serializer = new haxe.Serializer();
 			serializer.useCache = true;
 			serializer.useEnumIndex = true;
@@ -777,6 +789,8 @@ class CacheFile2 extends Cache {
 		batchers.sort((b1, b2) -> Reflect.compare(b1.name, b2.name));
 		for( bc in batchers ) {
 			var name = bc.name;
+			if( isRef("B" + name) )
+				continue;
 			var slsign = bc.rt.spec.signature;
 			var params = bc.params == null ? [] : [for( s in @:privateAccess bc.params.forcedPerInstance ) s.shader+"="+s.params.join(",")];
 			out.writeString('${name};${slsign};${params.join(":")}\n');
@@ -801,9 +815,10 @@ class CacheFile2 extends Cache {
 			}
 			return constBits;
 		}
-		function writeRtArr( rtArr : Array<RuntimeShader> ) {
+		function writeRtArr( rtArr : Array<RuntimeShader>, mode : RuntimeShader.LinkMode ) {
+			var prefix = mode.getName();
 			for( rt in rtArr ) {
-				if( rt.spec.instances.length == 0 )
+				if( rt.spec.instances.length == 0 || isRef(prefix + rt.spec.signature) )
 					continue;
 				out.writeString(rt.spec.signature + ";");
 				for( inst in rt.spec.instances ) {
@@ -818,9 +833,9 @@ class CacheFile2 extends Cache {
 			out.writeString("\n");
 		}
 		// Batch should be after Default for reconstruction
-		writeRtArr(runtimesDefault);
-		writeRtArr(runtimesBatch);
-		writeRtArr(runtimesCompute);
+		writeRtArr(runtimesDefault, Default);
+		writeRtArr(runtimesBatch, Batch);
+		writeRtArr(runtimesCompute, Compute);
 
 		var formats = [ for( uid => v in formatRemap ) { uid : uid, format : [for( i in v.getInputs() ) '${i.name},${i.type.toInt()},${i.precision.toInt()}'].join(":") } ];
 		formats.sort((f1, f2) -> Reflect.compare(f1.format, f2.format));

@@ -17,8 +17,11 @@ class ShaderCache {
 	var dirty = false;
 	var canSave = true;
 	public var allowSave = true;
+	var suspendSave = false;
 	var newKeys : Array<String>;
 	var rewriteLocal : Bool;
+	var refKeys : Map<String, Bool>;
+	var refInLocal : Bool;
 
 	public static var VERSION_KEY_WORD = "VERSION";
 	public static var VERSION = 1;
@@ -47,8 +50,13 @@ class ShaderCache {
 		initEmpty();
 		try loadFile(file) catch( e : Dynamic ) {};
 		if( outputFile != file ) {
+			refKeys = [for( k in data.keys() ) k => true];
+			refInLocal = false;
 			var ok = try loadFile(outputFile) catch( e : Dynamic ) false;
-			rewriteLocal = !ok;
+			rewriteLocal = !ok || refInLocal;
+			// local file from an older version, holding a copy of the reference : rewrite it without it
+			if( ok && refInLocal )
+				dirty = true;
 		}
 		if( keepSource ) try loadSources() catch( e : Dynamic ) {};
 	}
@@ -90,6 +98,17 @@ class ShaderCache {
 	}
 
 	#if (sys || nodejs)
+	function setLoaded( key : String, bytes : haxe.io.Bytes ) {
+		if( refKeys != null && refKeys.exists(key) ) {
+			if( data.get(key).compare(bytes) == 0 ) {
+				refInLocal = true;
+				return;
+			}
+			refKeys.remove(key);
+		}
+		data.set(key, bytes);
+	}
+
 	function loadCache(cache : haxe.io.BytesInput) {
 		while( cache.position < cache.length ) {
 			var len = cache.readInt32();
@@ -99,7 +118,7 @@ class ShaderCache {
 			var len = cache.readInt32();
 			if( len < 0 || len > 4<<20 ) return false;
 			var str = cache.readString(len);
-			data.set(key,haxe.crypto.Base64.decode(str));
+			setLoaded(key, haxe.crypto.Base64.decode(str));
 			cache.readByte(); // newline
 		}
 		return true;
@@ -113,8 +132,7 @@ class ShaderCache {
 			if( key == "" ) return false;
 			var len = cache.readInt32();
 			if( len < 0 || len > 4<<20 ) return false;
-			var buf = cache.read(len);
-			data.set(key, buf);
+			setLoaded(key, cache.read(len));
 		}
 		return true;
 	}
@@ -180,11 +198,13 @@ class ShaderCache {
 		data.set(key, bytes);
 		if( outputFile != file )
 			newKeys.push(key);
+		if( refKeys != null )
+			refKeys.remove(key);
 		if( keepSource )
 			sources.set(key, source);
 		unlock();
 
-		if( !allowSave )
+		if( !allowSave || suspendSave )
 			return;
 
 		#if heaps_mt_hxsl_cache
@@ -222,7 +242,7 @@ class ShaderCache {
 		newKeys = [];
 		rewriteLocal = false;
 		if( !append ) {
-			keys = Lambda.array({ iterator : data.keys });
+			keys = [for( k in data.keys() ) if( refKeys == null || !refKeys.exists(k) ) k];
 			keys.sort(Reflect.compare);
 			out.writeString(VERSION_KEY_WORD);
 			out.writeInt32(VERSION);
