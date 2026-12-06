@@ -46,8 +46,14 @@ class Samplers {
 
 }
 
+typedef SamplerSlotTable = {
+	var name : String;
+	var declared : Bool;
+}
+
 typedef SamplerRef = {
 	var arr : Array<Int>;
+	var slotTable : SamplerSlotTable;
 	var offset : Int;
 	var index : TExpr;
 }
@@ -57,8 +63,10 @@ private class GlobalsCollect {
 	public var globals : Array<TGlobal> = [];
 	public var computeLayout : Array<Int> = [1,1,1];
 	public var gtypes : Map<Int,Type> = [];
+	var collectFun : TExpr -> Void;
 
 	public function new() {
+		collectFun = collect;
 	}
 
 	public function collect( e : TExpr ) {
@@ -76,7 +84,7 @@ private class GlobalsCollect {
 		case TCall({ e : TGlobal(SetLayout) }, [{ e : TConst(CInt(x)) }]):
 			computeLayout = [x,1,1];
 		default:
-			e.iter(collect);
+			e.iter(collectFun);
 		}
 	}
 
@@ -147,6 +155,8 @@ class HlslOut {
 	var samplers : Map<Int, SamplerRef>;
 	var computeLayout : Array<Int>;
 	public var varNames : Map<Int,String>;
+	public var vulkan = false;
+	public var vulkanPushOffset = -1;
 
 	var varAccess : Map<Int,String>;
 	var isVertex(get,never) : Bool;
@@ -320,7 +330,7 @@ class HlslOut {
 		}
 	}
 
-	function handleMeta( m, args : Array<Ast.Const>, callb, e, tabs ) {
+	function handleMeta( m : String, args : Array<Ast.Const>, callb : TExpr -> String -> Void, e, tabs ) {
 		switch( [m, args] ) {
 		default:
 			callb(e,tabs);
@@ -490,7 +500,7 @@ class HlslOut {
 			var r = samplers.get(v.id);
 			if( r == null )
 				return null;
-			return { s : { arr : r.arr, offset : r.offset, index : r.index }, b : -1 };
+			return { s : { arr : r.arr, slotTable : r.slotTable, offset : r.offset, index : r.index }, b : -1 };
 		case TArray(ea, index):
 			var r = resolveSamplerRef(ea);
 			if( r == null || r.s == null )
@@ -512,6 +522,10 @@ class HlslOut {
 		}
 	}
 
+	function bindlessSamplerName( i : Int ) {
+		return vulkan ? '__BindlessSamplers_$i' : '__BindlessSamplers[$i]';
+	}
+
 	function propagateSampler( v : TVar, from : TExpr ) {
 		var r = resolveSamplerRef(from);
 		if( r == null )
@@ -527,7 +541,7 @@ class HlslOut {
 		if( r == null )
 			throw "Cannot resolve sampler for texture access";
 		if( r.s == null ) {
-			add('__BindlessSamplers[${r.b}]');
+			add(bindlessSamplerName(r.b));
 			return;
 		}
 		var s = r.s;
@@ -535,9 +549,20 @@ class HlslOut {
 		if( arr == null || s.offset < 0 || s.offset >= arr.length )
 			throw "Sampler index " + s.offset + " out of bounds";
 		if( s.index != null ) {
-			add('__Samplers[${arr[s.offset]}+');
-			addValue(s.index, tabs);
-			add(']');
+			if( s.slotTable == null ) {
+				add('__Samplers[${arr[s.offset]}+');
+				addValue(s.index, tabs);
+				add(']');
+			} else {
+				var slotTable = s.slotTable;
+				if( !slotTable.declared ) {
+					slotTable.declared = true;
+					decl('static const uint ${slotTable.name}[${arr.length}] = { ${arr.join(",")} };');
+				}
+				add('__Samplers[${slotTable.name}[${s.offset}+');
+				addValue(s.index, tabs);
+				add(']]');
+			}
 		} else
 			add('__Samplers[${arr[s.offset]}]');
 	}
@@ -612,6 +637,25 @@ class HlslOut {
 			add(", ");
 			addValue(args[2], tabs);
 			add("))");
+		case TCall({ e : TGlobal(ResolveSampler) }, [handle, tex = { e : TVar(v)}]) if( vulkan ):
+			var tstr = getTexType(tex.t);
+			decl('[[vk::binding(0,1)]] $tstr __Bindless$tstr[];');
+			decl("[[vk::binding(1,1)]] SamplerState __BindlessSamplerHeap[];");
+			add("{ uint2 __handle = ");
+			addValue(handle, tabs);
+			add("; ");
+			addValue(tex, tabs);
+			add(' = __Bindless$tstr[NonUniformResourceIndex(__handle.x)]; ');
+			add(bindlessSamplerName(bindlessSamplersCount));
+			add(" = __BindlessSamplerHeap[NonUniformResourceIndex(__handle.y)]; }");
+			bindlessSamplers.set(v.id, bindlessSamplersCount++);
+		case TCall({ e : TGlobal(ResolveBuffer) }, [handle, buf = { e : TVar(_)}]) if( vulkan ):
+			var t = buf.t.match(TBuffer(TInt,_,_)) ? "int" : "float";
+			decl('[[vk::binding(2,1)]] StructuredBuffer<$t> __BindlessBuffer_$t[];');
+			addValue(buf, tabs);
+			add(' = __BindlessBuffer_$t[NonUniformResourceIndex(');
+			addValue(handle, tabs);
+			add(")]");
 		case TCall({ e : TGlobal( g = ResolveSampler) }, args = [handle, tex = { e : TVar(v)}]):
 			declGlobal(g, args);
 			add("resolveSampler");
@@ -620,7 +664,7 @@ class HlslOut {
 			add(", ");
 			addValue(tex, tabs);
 			add(", ");
-			add('__BindlessSamplers[$bindlessSamplersCount]');
+			add(bindlessSamplerName(bindlessSamplersCount));
 			add(")");
 			bindlessSamplers.set(v.id, bindlessSamplersCount++);
 		case TCall({ e : TGlobal( g = ResolveBuffer) }, args = [handle, buf = { e : TVar(v)}]):
@@ -836,12 +880,13 @@ class HlslOut {
 			locals.set(v.id, v);
 			switch( it.e ) {
 			case TBinop(OpInterval, e1, e2):
+				var n = varName(v, varNames, allNames);
 				add("[loop] for(");
-				add(v.name+"=");
+				add(n+"=");
 				addValue(e1,tabs);
-				add(";"+v.name+"<");
+				add(";"+n+"<");
 				addValue(e2,tabs);
-				add(";" + v.name+"++) ");
+				add(";" + n+"++) ");
 				addBlock(loop, tabs);
 			default:
 				throw "assert";
@@ -956,8 +1001,11 @@ class HlslOut {
 
 	function initVars( s : ShaderData ) {
 		var index = 0;
+		var location = 0;
 		function declVar(prefix:String, v : TVar ) {
 			add("\t");
+			if( vulkan && isVertex && v.kind == Input )
+				add('[[vk::location(${location++})]] ');
 			if ( Tools.hasQualifier(v, Flat) )
 				add("nointerpolation ");
 			addVar(v);
@@ -1032,7 +1080,9 @@ class HlslOut {
 		var textures = [];
 		var buffers = [];
 		var uavs = [];
-		add('cbuffer _params : register(b1) {\n');
+		var push = vulkan && vulkanPushOffset >= 0;
+		var first = true;
+		add(push ? 'struct s_params {\n' : 'cbuffer _params : register(b1) {\n');
 		for( v in s.vars )
 			if( v.kind == Param ) {
 				switch( v.type ) {
@@ -1052,10 +1102,15 @@ class HlslOut {
 					}
 				}
 				add("\t");
+				if( push ) {
+					if( first ) add('[[vk::offset($vulkanPushOffset)]] ');
+					varAccess.set(v.id, "_params.");
+				}
+				first = false;
 				addVar(v);
 				add(";\n");
 			}
-		add("};\n\n");
+		add(push ? "};\n[[vk::push_constant]] s_params _params;\n\n" : "};\n\n");
 
 		var bufRegister = 2;
 		var texRegister = 0;
@@ -1070,6 +1125,7 @@ class HlslOut {
 				addVar(b);
 				add(' : register(t${texRegister++});\n');
 			case TArray(TRWTexture(_), SConst(n)):
+				if( vulkan ) add('[[vk::image_format("unknown")]] ');
 				addVar(b);
 				add(' : register(u${uavRegister});\n');
 				uavRegister += n;
@@ -1089,7 +1145,14 @@ class HlslOut {
 			case TArray(_,SConst(n)): texRegister += n;
 			default: texRegister++;
 			}
-			samplers.set(v.id, { arr : ctx.make(v, []), offset : 0, index : null });
+			var arr = ctx.make(v, []);
+			var slotTable = null;
+			for( i in 1...arr.length )
+				if( arr[i] != arr[0] + i ) {
+					slotTable = { name : "__SamplerSlots_" + v.name, declared : false };
+					break;
+				}
+			samplers.set(v.id, { arr : arr, slotTable : slotTable, offset : 0, index : null });
 		}
 
 		if( ctx.count > 0 )
@@ -1172,7 +1235,10 @@ class HlslOut {
 			add(";\n");
 		}
 
-		if ( bindlessSamplersCount > 0 ) {
+		if( vulkan ) {
+			for( i in 0...bindlessSamplersCount )
+				add(STATIC + "SamplerState " + bindlessSamplerName(i) + ";\n");
+		} else if ( bindlessSamplersCount > 0 ) {
 			add(STATIC);
 			add('SamplerState __BindlessSamplers[$bindlessSamplersCount];\n');
 		}

@@ -1,6 +1,6 @@
 package h3d.shader.pbr;
 
-class DefaultForward extends hxsl.Shader {
+class DefaultForwardBase extends hxsl.Shader {
 
 	static var SRC = {
 		@:extends h3d.shader.ShadowSampling;
@@ -36,7 +36,7 @@ class DefaultForward extends hxsl.Shader {
 		// Keep in sync with h3d.scene.pbr.LightBuffer.
 		final DIR_LIGHT_STRIDE   : Int = 2;
 		final POINT_LIGHT_STRIDE : Int = 2;
-		final SPOT_LIGHT_STRIDE  : Int = 3;
+		final SPOT_LIGHT_STRIDE  : Int = 4;
 		final CAPSULE_LIGHT_STRIDE : Int = 3;
 		final RECT_LIGHT_STRIDE    : Int = 6;
 
@@ -90,9 +90,9 @@ class DefaultForward extends hxsl.Shader {
 		// ShadowMaps
 		@param var cascadeShadowMaps : Sampler2DArray;
 		@param var dirShadowMaps : Array<Sampler2D, MAX_DIR_SHADOW_COUNT>;
-		@param var pointShadowMaps : Array<SamplerCube, MAX_POINT_SHADOW_COUNT>;
+		@param @sampler("cubeShadow") var pointShadowMaps : Array<SamplerCube, MAX_POINT_SHADOW_COUNT>;
 		@param var spotShadowMaps : Array<Sampler2D, MAX_SPOT_SHADOW_COUNT>;
-		@param var capsuleShadowMaps : Array<SamplerCube, MAX_CAPSULE_SHADOW_COUNT>;
+		@param @sampler("cubeShadow") var capsuleShadowMaps : Array<SamplerCube, MAX_CAPSULE_SHADOW_COUNT>;
 		@param var rectShadowMaps : Array<Sampler2D, MAX_RECT_SHADOW_COUNT>;
 
 		var bindlessDirShadow : Sampler2D;
@@ -171,11 +171,6 @@ class DefaultForward extends hxsl.Shader {
 			return result;
 		}
 
-		function __init__fragment() {
-			pbrSpecularColor = vec3(0.04);
-			albedoGamma = pixelColor.rgb * pixelColor.rgb; // gamma correct
-		}
-
 		function init() {
 			view = (cameraPosition - transformedPosition).normalize();
 			NdV = transformedNormal.dot(view).max(0.);
@@ -235,10 +230,11 @@ class DefaultForward extends hxsl.Shader {
 			var size = lightInfos[i].b;
 			var lightPos = lightInfos[i+1].rgb;
 			var invRange4 = lightInfos[i+1].a;
+			var inverseSquareFalloff = lightInfos[i].a > 0.0;
 			var delta = lightPos - transformedPosition;
 
 			var lightDir = delta.normalize();
-			return directLighting(pointLightIntensity(delta, size, invRange4) * lightColor, lightDir, lightDir);
+			return directLighting(pointLightIntensity(delta, size, invRange4, size * size, inverseSquareFalloff) * lightColor, lightDir, lightDir);
 		}
 
 		function evaluateSpotShadow( index : Int ) : Float {
@@ -268,9 +264,10 @@ class DefaultForward extends hxsl.Shader {
 			var invRange4 = lightInfos[i+1].a;
 			var lightDir = lightInfos[i+2].rgb;
 			var range = lightInfos[i+2].a;
+			var inverseSquareFalloff = lightInfos[i+3].r > 0.0;
 			var delta = lightPos - transformedPosition;
 
-			var fallOffInfo = spotLightIntensity(delta, lightDir, range, invRange4, fallOff, angle);
+			var fallOffInfo = spotLightIntensity(delta, lightDir, range, invRange4, fallOff, angle, inverseSquareFalloff);
 			var fallOff = fallOffInfo.x;
 			var fallOffInfoAngle = fallOffInfo.y;
 
@@ -308,8 +305,9 @@ class DefaultForward extends hxsl.Shader {
 			var lightPos = lightInfos[i+1].rgb;
 			var invRange4 = lightInfos[i+1].a;
 			var left = lightInfos[i+2].rgb;
+			var inverseSquareFalloff = lightInfos[i+2].a > 0.0;
 
-			var light = capsuleLightDiffuse(lightPos, left, halfLength, radius, invRange4, transformedPosition);
+			var light = capsuleLightDiffuse(lightPos, left, halfLength, radius, invRange4, transformedPosition, inverseSquareFalloff);
 			var specularDir = capsuleLightSpecularDir(lightPos, left, halfLength, radius, transformedPosition, reflect(-view, transformedNormal));
 			return directLighting(light.w * lightColor, light.xyz, specularDir);
 		}
@@ -343,8 +341,9 @@ class DefaultForward extends hxsl.Shader {
 			var right = lightInfos[i+3].rgb;
 			var up = lightInfos[i+4].rgb;
 			var angles = vec4(lightInfos[i+3].a, lightInfos[i+4].a, lightInfos[i+5].r, lightInfos[i+5].g);
+			var inverseSquareFalloff = lightInfos[i+5].b > 0.0;
 
-			var light = rectangleLightDiffuse(lightPos, lightDir, right, up, halfSize, angles, range, invRange4, transformedPosition);
+			var light = rectangleLightDiffuse(lightPos, lightDir, right, up, halfSize, angles, range, invRange4, transformedPosition, inverseSquareFalloff);
 			var specularDir = rectangleLightSpecularDir(lightPos, lightDir, right, up, halfSize, transformedPosition, reflect(-view, transformedNormal));
 			return directLighting(light.w * lightColor, light.xyz, specularDir);
 		}
@@ -387,8 +386,8 @@ class DefaultForward extends hxsl.Shader {
 
 						var blendFactor = cascadeBlendFactor(viewZ, scale.w, transitionFraction);
 						if( blendFactor > 0.0 ) {
-							if( c < MAX_CASCADE_COUNT - 1 ) {
-								var nextScale = lightInfos[5 + 2 * (c + 1)];
+							var nextScale = lightInfos[5 + 2 * min(c + 1, MAX_CASCADE_COUNT - 1)];
+							if( c < MAX_CASCADE_COUNT - 1 && nextScale.w > 0.0 ) {
 								var nextOffset = lightInfos[6 + 2 * (c + 1)];
 								var nextShadowPos = cascadeShadowPos(shadowPos0, nextScale.xyz, nextOffset.xyz);
 								var nextShadow = sampleCascadeArray(cascadeShadowMaps, c + 1, nextShadowPos, 0.0, shadowParam, shadowParam, transformedPosition, samplingMode);
@@ -507,6 +506,18 @@ class DefaultForward extends hxsl.Shader {
 			lightAccumulation += emissive * emissivePower * pixelColor.rgb;
 
 			return lightAccumulation;
+		}
+
+	};
+}
+
+class DefaultForward extends DefaultForwardBase {
+
+	static var SRC = {
+
+		function __init__fragment() {
+			pbrSpecularColor = vec3(0.04);
+			albedoGamma = pixelColor.rgb * pixelColor.rgb; // gamma correct
 		}
 
 		function fragment() {

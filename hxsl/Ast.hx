@@ -393,6 +393,8 @@ class Tools {
 	#end
 
 	public static var SWIZ = Component.createAll();
+	static var TYPE_NAMES = [for( n in std.Type.getEnumConstructs(Type) ) n.substr(1)];
+	static var VEC_NAMES = [for( t in VecType.createAll() ) for( size in 0...5 ) (switch( t ) { case VFloat: ""; case VInt: "I"; case VBool: "B"; }) + "Vec" + size];
 	public static var MAX_CHANNELS_BITS = 3;
 	public static var MAX_PARTIAL_MAPPINGS_BITS = 7;
 
@@ -547,8 +549,10 @@ class Tools {
 		}
 	}
 
-	public static function toString( t : Type ) {
+	public static function toString( t : Type ) : String {
 		return switch( t ) {
+		case TVec(size, t) if( size >= 0 && size < 5 ):
+			VEC_NAMES[t.getIndex() * 5 + size];
 		case TVec(size, t):
 			var prefix = switch( t ) {
 			case VFloat: "";
@@ -574,7 +578,7 @@ class Tools {
 			"Sampler"+dim.getName().substr(1)+(arr ? "Array":"");
 		case TRWTexture(dim, arr,dims):
 			"RWTexture"+dim.getName().substr(1)+(arr ? "Array":"")+"<"+(dims == 1 ? "Float" : "Vec"+dims)+">";
-		default: t.getName().substr(1);
+		default: TYPE_NAMES[t.getIndex()];
 		}
 	}
 
@@ -673,6 +677,96 @@ class Tools {
 		}
 	}
 
+	static function mapArrayOpt( el : Array<TExpr>, f : TExpr -> TExpr ) : Array<TExpr> {
+		var out : Array<TExpr> = null;
+		for( i in 0...el.length ) {
+			var e = el[i];
+			var e2 = f(e);
+			if( e2 != e ) {
+				if( out == null )
+					out = el.copy();
+				out[i] = e2;
+			}
+		}
+		return out == null ? el : out;
+	}
+
+	/**
+		Like map, but returns `e` itself when `f` returns every sub expression unchanged : the result can share
+		sub expressions with `e`, so neither must be modified in place afterwards.
+	**/
+	public static function mapOpt( e : TExpr, f : TExpr -> TExpr ) : TExpr {
+		var ed = switch( e.e ) {
+		case TParenthesis(e1):
+			var n = f(e1);
+			n == e1 ? null : TParenthesis(n);
+		case TBlock(el):
+			var n = mapArrayOpt(el, f);
+			n == el ? null : TBlock(n);
+		case TBinop(op, e1, e2):
+			var n1 = f(e1), n2 = f(e2);
+			n1 == e1 && n2 == e2 ? null : TBinop(op, n1, n2);
+		case TUnop(op, e1):
+			var n = f(e1);
+			n == e1 ? null : TUnop(op, n);
+		case TVarDecl(v, init):
+			var n = init == null ? null : f(init);
+			n == init ? null : TVarDecl(v, n);
+		case TCall(e1, args):
+			var n = f(e1), nargs = mapArrayOpt(args, f);
+			n == e1 && nargs == args ? null : TCall(n, nargs);
+		case TSwiz(e1, c):
+			var n = f(e1);
+			n == e1 ? null : TSwiz(n, c);
+		case TIf(econd, eif, eelse):
+			var n1 = f(econd), n2 = f(eif), n3 = eelse == null ? null : f(eelse);
+			n1 == econd && n2 == eif && n3 == eelse ? null : TIf(n1, n2, n3);
+		case TReturn(e1):
+			var n = e1 == null ? null : f(e1);
+			n == e1 ? null : TReturn(n);
+		case TFor(v, it, loop):
+			var n1 = f(it), n2 = f(loop);
+			n1 == it && n2 == loop ? null : TFor(v, n1, n2);
+		case TArray(e1, index):
+			var n1 = f(e1), n2 = f(index);
+			n1 == e1 && n2 == index ? null : TArray(n1, n2);
+		case TArrayDecl(el):
+			var n = mapArrayOpt(el, f);
+			n == el ? null : TArrayDecl(n);
+		case TSwitch(e1, cases, def):
+			var changed = false;
+			var n = f(e1);
+			var ncases = [for( c in cases ) {
+				var values = mapArrayOpt(c.values, f);
+				var expr = f(c.expr);
+				if( values != c.values || expr != c.expr ) changed = true;
+				{ values : values, expr : expr };
+			}];
+			var ndef = def == null ? null : f(def);
+			changed || n != e1 || ndef != def ? TSwitch(n, ncases, ndef) : null;
+		case TWhile(e1, loop, normalWhile):
+			var n1 = f(e1), n2 = f(loop);
+			n1 == e1 && n2 == loop ? null : TWhile(n1, n2, normalWhile);
+		case TConst(_), TVar(_), TGlobal(_), TDiscard, TContinue, TBreak:
+			null;
+		case TMeta(m, args, e1):
+			var n = f(e1);
+			n == e1 ? null : TMeta(m, args, n);
+		case TField(e1, name):
+			var n = f(e1);
+			n == e1 ? null : TField(n, name);
+		case TSyntax(target, code, args):
+			var changed = false;
+			var nargs = [for( arg in args ) {
+				var n = f(arg.e);
+				if( n != arg.e ) changed = true;
+				({ e : n, access : arg.access } : SyntaxArg);
+			}];
+			changed ? TSyntax(target, code, nargs) : null;
+		}
+		return ed == null ? e : { e : ed, t : e.t, p : e.p };
+	}
+
 	public static inline function map( e : TExpr, f : TExpr -> TExpr ) : TExpr {
 		var ed = switch( e.e ) {
 		case TParenthesis(e): TParenthesis(f(e));
@@ -751,9 +845,10 @@ class Tools {
 
 class Tools2 {
 
+	static var NAMES = [for( n in std.Type.getEnumConstructs(TGlobal) ) n.charAt(0).toLowerCase() + n.substr(1)];
+
 	public static function toString( g : TGlobal ) {
-		var n = g.getName();
-		return n.charAt(0).toLowerCase() + n.substr(1);
+		return NAMES[g.getIndex()];
 	}
 
 }
