@@ -845,7 +845,7 @@ class Tools {
 
 class Tools2 {
 
-	static var NAMES = [for( n in std.Type.getEnumConstructs(TGlobal) ) n.charAt(0).toLowerCase() + n.substr(1)];
+	static var NAMES = [for( n in std.Type.getEnumConstructs(hxsl.Ast.TGlobal) ) n.charAt(0).toLowerCase() + n.substr(1)];
 
 	public static function toString( g : TGlobal ) {
 		return NAMES[g.getIndex()];
