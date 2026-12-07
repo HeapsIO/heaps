@@ -868,6 +868,8 @@ class HtmlText extends Text {
 			newLine = false;
 			var t = e.nodeValue;
 			var dy = metrics[sizePos].baseLine - font.baseLine;
+			// at most a glyph for each character, all into the group of the font in use
+			if( rebuild ) glyphs.reserve(t.length);
 			var i = 0;
 			while( i < t.length ) {
 				var cc = hxd.Charset.codeAt(t, i);
