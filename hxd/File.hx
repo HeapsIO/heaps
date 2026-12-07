@@ -205,10 +205,18 @@ class File {
 		sys.FileSystem.rename(path, newPath);
 		#elseif sys
 		try sys.FileSystem.rename(path, newPath) catch( e : Dynamic ) {
-			if( !sys.FileSystem.exists(path) || !sys.FileSystem.exists(newPath) || sys.FileSystem.isDirectory(newPath) )
+			if( !sys.FileSystem.exists(path) || (sys.FileSystem.exists(newPath) && sys.FileSystem.isDirectory(newPath)) )
 				throw e;
-			sys.FileSystem.deleteFile(newPath);
-			sys.FileSystem.rename(path, newPath);
+			for( i in 0...5 ) {
+				try {
+					if( sys.FileSystem.exists(newPath) ) sys.FileSystem.deleteFile(newPath);
+					sys.FileSystem.rename(path, newPath);
+					return;
+				} catch( e2 : Dynamic ) {
+					if( i == 4 || !sys.FileSystem.exists(path) ) throw e2;
+				}
+				Sys.sleep(0.05);
+			}
 		}
 		#else
 		throw "Not supported";
