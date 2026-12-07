@@ -39,6 +39,8 @@ class FileConverter {
 	// Date implementation has a second resolution on some platforms.
 	public static final FILE_TIME_PRECISION = 1000;
 	public static var CACHE_SAVE_MAX_PENDING = 50;
+	/** Cache save delay in seconds. If > 0, call flushCache() before exit. **/
+	public static var CACHE_SAVE_DELAY = 0.;
 
 	public var configuration(default,null) : String;
 
@@ -374,7 +376,7 @@ class FileConverter {
 				syncCache(true);
 			} else if( !cacheSaveScheduled ) {
 				cacheSaveScheduled = true;
-				haxe.Timer.delay(() -> syncCache(true), 0);
+				haxe.Timer.delay(() -> syncCache(true), Std.int(CACHE_SAVE_DELAY * 1000));
 			}
 			#end
 		}
@@ -467,6 +469,11 @@ class FileConverter {
 		}
 		if( prev ) hxd.System.timeoutTick();
 		hxd.System.allowTimeout = prev;
+	}
+
+	public function flushCache() {
+		if( cacheChanges.length > 0 )
+			syncCache(true);
 	}
 
 	function syncCache( saveToFile : Bool ) {
