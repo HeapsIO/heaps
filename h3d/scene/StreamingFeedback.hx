@@ -72,9 +72,10 @@ class StreamingFeedback {
 		var s = current;
 		if( s.size <= maxIndex ) {
 			s.buffer?.dispose();
-			s.size = (maxIndex + SIZE_ALIGN) & ~(SIZE_ALIGN - 1);
-			s.buffer = new h3d.Buffer(s.size, hxd.BufferFormat.INDEX32, [UniformBuffer, ReadWriteBuffer]);
-			s.bytes = haxe.io.Bytes.alloc(s.size << 2);
+			var size = (maxIndex + SIZE_ALIGN) & ~(SIZE_ALIGN - 1);
+			s.buffer = new h3d.Buffer(size, hxd.BufferFormat.INDEX32, [UniformBuffer, ReadWriteBuffer]);
+			s.bytes = haxe.io.Bytes.alloc(size << 2);
+			s.size = size;
 		}
 		if( zero == null || zero.length < s.size << 2 ) {
 			zero = haxe.io.Bytes.alloc(s.size << 2);

@@ -254,6 +254,7 @@ class Skin extends MultiMaterial {
 	var jointsGraphics : Graphics;
 
 	public var showJoints : Bool;
+	public var highlightedJoints : Array<h3d.anim.Skin.Joint>;
 	public var enableRetargeting : Bool = true;
 	public var prevEnableRetargeting : Bool = true;
 
@@ -605,16 +606,26 @@ class Skin extends MultiMaterial {
 			var g = jointsGraphics;
 			g.clear();
 			for( j in skinData.allJoints ) {
-				var m = jointsData[j.index].currentAbsPos;
-				var mp = j.parent == null ? absPos : jointsData[j.parent.index].currentAbsPos;
-				g.lineStyle(1, j.parent == null ? 0xFF0000FF : 0xFFFFFF00);
-				g.moveTo(mp._41, mp._42, mp._43);
-				g.lineTo(m._41, m._42, m._43);
+				if( highlightedJoints != null && highlightedJoints.contains(j) )
+					continue;
+				drawJoint(g, j, 2, j.parent == null ? 0xFF0000FF : 0xFFFFFF00);
+			}
+			if( highlightedJoints != null ) {
+				for( j in highlightedJoints )
+					drawJoint(g, j, 5, 0xFF00FF);
 			}
 		} else if( jointsGraphics != null ) {
 			jointsGraphics.remove();
 			jointsGraphics = null;
 		}
+	}
+
+	function drawJoint( g : Graphics, j : h3d.anim.Skin.Joint, size : Float, color : Int ) {
+		var m = jointsData[j.index].currentAbsPos;
+		var mp = j.parent == null ? absPos : jointsData[j.parent.index].currentAbsPos;
+		g.lineStyle(size, color);
+		g.moveTo(mp._41, mp._42, mp._43);
+		g.lineTo(m._41, m._42, m._43);
 	}
 
 	override function draw( ctx : RenderContext ) {

@@ -19,6 +19,9 @@ class Froxel extends hxsl.Shader {
 			var far : Float;
 			var legacy : Float;
 			var intensity : Float;
+			var jitter : Vec3;
+			var historyBlend : Float;
+			var historyOffset : Vec3;
 		};
 		@global var froxelIntegratedVolume : Sampler3D;
 
@@ -42,6 +45,19 @@ class Froxel extends hxsl.Shader {
 			return vec3(screenToUv(clipPos.xy / clipPos.w), froxelViewZToSlice(clipPos.w));
 		}
 
+		function froxelHistory( cell : IVec3 ) : Vec4 {
+			var center = froxelToWorld((vec3(cell) + 0.5) / froxels.size);
+			var clipPos = vec4(center - froxels.historyOffset, 1.0) * camera.previousViewProj;
+			var result = vec4(0.0);
+			if( clipPos.w > 0.0 ) {
+				var uvw = vec3(screenToUv(clipPos.xy / clipPos.w), froxelViewZToSlice(clipPos.w));
+				var edge = min(uvw, 1.0 - uvw);
+				if( min(edge.x, min(edge.y, edge.z)) >= 0.0 )
+					result = vec4(uvw, 1.0);
+			}
+			return result;
+		}
+
 		function froxelFog( wpos : Vec3 ) : Vec4 {
 			var clipPos = vec4(wpos, 1.0) * camera.viewProj;
 			var uv = screenToUv(clipPos.xy / clipPos.w);
@@ -63,8 +79,6 @@ class FroxelStore extends hxsl.Shader {
 
 		@param var lightingVolume : RWTexture3D<Vec4>;
 		@param var historyVolume : Sampler3D;
-		@param var jitter : Vec3;
-		@param var temporalBlend : Float;
 
 		var froxelCell : IVec3;
 		var froxelWorldPos : Vec3;
@@ -80,7 +94,7 @@ class FroxelStore extends hxsl.Shader {
 		function __init__() {
 			setLayout(8, 8, 1);
 			froxelCell = ivec3(computeVar.globalInvocation);
-			froxelWorldPos = froxelToWorld((vec3(froxelCell) + jitter) / froxels.size);
+			froxelWorldPos = froxelToWorld((vec3(froxelCell) + froxels.jitter) / froxels.size);
 			froxelLight = vec3(0.0);
 			froxelAmbient = vec3(0.0);
 			froxelEnvColor = vec3(1.0);
@@ -96,15 +110,10 @@ class FroxelStore extends hxsl.Shader {
 				var tint = mix(vec3(1.0), saturate(froxelEnvColor), fogEnvTint);
 				var light = (froxelLight + froxelAmbient * fogAmbient) * tint;
 				var current = vec4(fogExtinction * (light * fogAlbedo + fogEmissive), fogExtinction);
-				if( temporalBlend < 1.0 ) {
-					var center = froxelToWorld((vec3(froxelCell) + 0.5) / froxels.size);
-					var clipPos = vec4(center, 1.0) * camera.previousViewProj;
-					if( clipPos.w > 0.0 ) {
-						var uvw = vec3(screenToUv(clipPos.xy / clipPos.w), froxelViewZToSlice(clipPos.w));
-						var edge = min(uvw, 1.0 - uvw);
-						if( min(edge.x, min(edge.y, edge.z)) >= 0.0 )
-							current = mix(historyVolume.getLod(uvw, 0.0), current, temporalBlend);
-					}
+				if( froxels.historyBlend < 1.0 ) {
+					var history = froxelHistory(froxelCell);
+					if( history.w > 0.0 )
+						current = mix(historyVolume.getLod(history.xyz, 0.0), current, froxels.historyBlend);
 				}
 				lightingVolume.store(froxelCell, current);
 			}
