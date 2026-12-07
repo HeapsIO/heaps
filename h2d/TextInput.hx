@@ -92,6 +92,7 @@ class TextInput extends Text {
 	var lastClick = 0.;
 	var maxHistorySize = 100;
 	var splitLines : Array<String>;
+	var splitSource : String;
 	var splitTextSize : Int;
 	var compositionPos = 0;
 	var compositionTile : h2d.Tile;
@@ -627,9 +628,14 @@ class TextInput extends Text {
 	}
 
 	function getSplitLines() {
-		if( splitLines != null && !(needsRebuild || textChanged) )
+		// Kept for the text they were split from, not while `textChanged` is clear: Text leaves
+		// that set for good when a text is set to what is already laid out (a new field's "",
+		// or a text changed and changed back), and `sync` asks for the lines on every frame.
+		var shown = displayText();
+		if( splitLines != null && !needsRebuild && shown == splitSource )
 			return splitLines;
-		var lines = displayText().split('\n');
+		splitSource = shown;
+		var lines = shown.split('\n');
 		splitLines = [];
 		splitTextSize = 0;
 		for(l in lines) {

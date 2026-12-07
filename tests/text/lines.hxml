@@ -1,0 +1,7 @@
+# hxd.Pixels/BitmapData pull in format.png / format.hl
+-lib format
+-cp tests/text
+-cp .
+-main TextInputLinesTest
+-hl bin/text-lines-test.hl
+--cmd hl bin/text-lines-test.hl
