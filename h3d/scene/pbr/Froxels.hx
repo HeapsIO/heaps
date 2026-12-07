@@ -20,6 +20,10 @@ class Froxels {
 	public var integratedVolume(default, null) : h3d.mat.Texture3D;
 
 	var size = new h3d.Vector(160, 90, 64);
+	var jitter = new h3d.Vector(0.5, 0.5, 0.5);
+	var historyOffset = new h3d.Vector();
+	var prevScenePos = new h3d.Vector();
+	var historyBlend = 1.0;
 	var store = new h3d.shader.pbr.Froxels.FroxelStore();
 	var lighting = new h3d.shader.pbr.Froxels.FroxelLighting();
 	var integrate = new h3d.shader.pbr.Froxels.FroxelIntegrate();
@@ -49,6 +53,15 @@ class Froxels {
 
 	public function update( r : Renderer, near : Float, far : Float, ?medium : hxsl.Shader ) {
 		var ctx = @:privateAccess r.ctx;
+		prepare(ctx, near, far);
+		@:privateAccess r.mark("Froxels");
+		ctx.engine.driver.beginEvent("Froxels");
+		dispatchStore(r, medium);
+		dispatchIntegrate(r);
+		ctx.engine.driver.endEvent();
+	}
+
+	function prepare( ctx : h3d.scene.RenderContext, near : Float, far : Float ) {
 		near = Math.max(near, 0.01);
 		far = Math.max(far, near * 2);
 		var cell = hxd.Math.imax(cellPixelSize, 1);
@@ -62,14 +75,17 @@ class Froxels {
 		this.near = near;
 		this.far = far;
 
-		if( lightingVolume == null ) {
-			lightingVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-			lightingVolume.setName("froxelLighting0");
-			historyVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-			historyVolume.setName("froxelLighting1");
-			integratedVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-			integratedVolume.setName("froxelIntegrated");
-		} else {
+		var scene = ctx.scene;
+		var scenePos = scene == null ? new h3d.Vector() : new h3d.Vector(scene.x, scene.y, scene.z);
+		if( historyValid )
+			historyOffset.load(scenePos.sub(prevScenePos));
+		else
+			historyOffset.set(0, 0, 0);
+		prevScenePos.load(scenePos);
+
+		if( lightingVolume == null )
+			allocVolumes();
+		else {
 			var tmp = historyVolume;
 			historyVolume = lightingVolume;
 			lightingVolume = tmp;
@@ -77,38 +93,58 @@ class Froxels {
 
 		if( temporal ) {
 			jitterIndex = (jitterIndex % 16) + 1;
-			store.jitter.set(halton(jitterIndex, 2), halton(jitterIndex, 3), halton(jitterIndex, 5));
-			store.temporalBlend = historyValid ? temporalBlend : 1.0;
+			jitter.set(halton(jitterIndex, 2), halton(jitterIndex, 3), halton(jitterIndex, 5));
+			historyBlend = historyValid ? temporalBlend : 1.0;
 		} else {
-			store.jitter.set(0.5, 0.5, 0.5);
-			store.temporalBlend = 1.0;
+			jitter.set(0.5, 0.5, 0.5);
+			historyBlend = 1.0;
 		}
-		store.historyVolume = historyVolume;
 
 		updateFrame = ctx.frame;
 		ctx.setGlobal("froxels.size", size);
 		ctx.setGlobal("froxels.near", this.near);
 		ctx.setGlobal("froxels.far", this.far);
+		ctx.setGlobal("froxels.jitter", jitter);
+		ctx.setGlobal("froxels.historyBlend", historyBlend);
+		ctx.setGlobal("froxels.historyOffset", historyOffset);
+	}
 
-		@:privateAccess r.mark("Froxels");
-		ctx.engine.driver.beginEvent("Froxels");
+	function allocVolumes() {
+		lightingVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
+		lightingVolume.setName("froxelLighting0");
+		historyVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
+		historyVolume.setName("froxelLighting1");
+		integratedVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
+		integratedVolume.setName("froxelIntegrated");
+	}
+
+	function dispatchStore( r : Renderer, medium : hxsl.Shader ) {
+		var ctx = @:privateAccess r.ctx;
+		store.historyVolume = historyVolume;
 		store.lightingVolume = lightingVolume;
+		setupLighting(r);
+		mediumList.s = medium;
+		lightingList.next = medium == null ? null : mediumList;
+		ctx.computeList(storeList);
+		ctx.computeDispatch(null, Math.ceil(sizeX / 8), Math.ceil(sizeY / 8), sizeZ);
+	}
+
+	function setupLighting( r : Renderer ) {
 		var ls = Std.downcast(@:privateAccess r.getLightSystem(), LightSystem);
 		if( ls != null )
 			ls.lightBuffer.setBuffers(lighting);
 		lighting.POINT_LIGHTS = pointLights;
 		lighting.SPOT_LIGHTS = spotLights;
-		mediumList.s = medium;
-		lightingList.next = medium == null ? null : mediumList;
-		ctx.computeList(storeList);
-		ctx.computeDispatch(null, Math.ceil(sizeX / 8), Math.ceil(sizeY / 8), sizeZ);
+	}
+
+	function dispatchIntegrate( r : Renderer ) {
+		var ctx = @:privateAccess r.ctx;
 		integrate.lightingVolume = lightingVolume;
 		integrate.integratedVolume = integratedVolume;
 		ctx.computeDispatch(integrate, Math.ceil(sizeX / 8), Math.ceil(sizeY / 8), 1);
 		ctx.setGlobal("froxelIntegratedVolume", integratedVolume);
 		ctx.setGlobal("froxels.legacy", raymarchBlend ? 1.0 : 0.0);
 		ctx.setGlobal("froxels.intensity", intensity);
-		ctx.engine.driver.endEvent();
 	}
 
 	public function isActive( r : Renderer ) {
