@@ -1311,13 +1311,7 @@ class DX12Driver extends h3d.impl.Driver {
 
 		upscaling.releaseResizeResources();
 
-		for( f in frames ) {
-			if( f.backBuffer.res != null ) {
-				if ( f.backBuffer.targetState != f.backBuffer.state )
-					cancelTransition(f.backBuffer);
-				f.backBuffer.res.release();
-			}
-		}
+		releaseBackBuffers();
 
 		if ( defaultDepth.t.res != null ) {
 			defaultDepth.t.res.release();
@@ -1326,14 +1320,7 @@ class DX12Driver extends h3d.impl.Driver {
 
 		Driver.resize(directQueue, width, height, BUFFER_COUNT, R8G8B8A8_UNORM);
 
-		renderTargetViews.clear();
-		depthStenciViews.clear();
-
-		for( i => f in frames ) {
-			f.backBuffer.res = Driver.getBackBuffer(i);
-			f.backBuffer.res.setName("Backbuffer#"+i);
-			f.backBuffer.state = f.backBuffer.targetState = PRESENT;
-		}
+		acquireBackBuffers();
 
 		var desc = new ResourceDesc();
 		var flags = new haxe.EnumFlags();
@@ -1356,6 +1343,46 @@ class DX12Driver extends h3d.impl.Driver {
 		beginFrame();
 
 		upscaling.afterResize();
+	}
+
+	function releaseBackBuffers() {
+		for( f in frames ) {
+			if( f.backBuffer.res != null ) {
+				if ( f.backBuffer.targetState != f.backBuffer.state )
+					cancelTransition(f.backBuffer);
+				f.backBuffer.res.release();
+				f.backBuffer.res = null;
+			}
+		}
+	}
+
+	function acquireBackBuffers() {
+		renderTargetViews.clear();
+		depthStenciViews.clear();
+		for( i => f in frames ) {
+			f.backBuffer.res = Driver.getBackBuffer(i);
+			f.backBuffer.res.setName("Backbuffer#"+i);
+			f.backBuffer.state = f.backBuffer.targetState = PRESENT;
+		}
+	}
+
+	function recreateSwapChain() {
+		waitCopy();
+		waitGpu();
+		upscaling.beforeSwapChainRecreate();
+		releaseBackBuffers();
+		upscaling.releaseSwapChain();
+		if( swapChain != null ) {
+			Driver.setSwapChain(null);
+			swapChain = null;
+		}
+		Driver.releaseSwapChain();
+		upscaling.switchSwapChainProviders();
+		upscaling.createSwapChain();
+		upscaling.afterCreateSwapChain();
+		Driver.resize(directQueue, currentWidth, currentHeight, BUFFER_COUNT, R8G8B8A8_UNORM);
+		acquireBackBuffers();
+		upscaling.afterSwapChainRecreate();
 	}
 
 	override function begin(frame:Int) {
@@ -3935,6 +3962,8 @@ class DX12Driver extends h3d.impl.Driver {
 		upscaling.beforeQueuePresent();
 		directQueue.present(window.vsync);
 		upscaling.afterQueuePresent();
+		if( upscaling.isSwapChainRecreatePending() )
+			recreateSwapChain();
 		waitForFrame(Driver.getCurrentBackBufferIndex());
 		beginFrame();
 
