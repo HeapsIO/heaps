@@ -598,7 +598,7 @@ class Skin extends MultiMaterial {
 			if( jointsGraphics == null ) {
 				jointsGraphics = new Graphics(topParent);
 				jointsGraphics.material.mainPass.depth(false, Always);
-				jointsGraphics.material.mainPass.setPassName("alpha");
+				jointsGraphics.material.mainPass.setPassName("overlay");
 			}
 
 			jointsGraphics.follow = topParent;
