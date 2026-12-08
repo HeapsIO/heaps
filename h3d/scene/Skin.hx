@@ -476,7 +476,7 @@ class Skin extends MultiMaterial {
 			if( skinData.splitJoints != null ) {
 				if(splitBuffers == null)
 					splitBuffers = [for( a in skinData.splitJoints ) alloc(a.joints.length)];
-				if(hasVelocity) {
+				else if(hasVelocity) {
 					if(prevSplitBuffers == null)
 						prevSplitBuffers = [for( a in skinData.splitJoints ) alloc(a.joints.length)];
 					var tmp = prevSplitBuffers;
@@ -486,7 +486,7 @@ class Skin extends MultiMaterial {
 			} else {
 				if(jointsBuffer == null)
 					jointsBuffer = alloc(skinData.boundJoints.length);
-				if(hasVelocity) {
+				else if(hasVelocity) {
 					if(prevJointsBuffer == null)
 						prevJointsBuffer = alloc(skinData.boundJoints.length);
 					var tmp = prevJointsBuffer;
@@ -514,7 +514,7 @@ class Skin extends MultiMaterial {
 
 		if( splitPalette == null ) {
 			skinShader.bonesMatrixes = jointsBuffer;
-			skinShader.prevBonesMatrixes = hasVelocity && buffersDirty ? prevJointsBuffer : jointsBuffer;
+			skinShader.prevBonesMatrixes = hasVelocity && buffersDirty && prevJointsBuffer != null ? prevJointsBuffer : jointsBuffer;
 		}
 		else {
 			// shader buffers set in draw() because dynamicParameters
