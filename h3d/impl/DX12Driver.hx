@@ -3345,11 +3345,11 @@ class DX12Driver extends h3d.impl.Driver {
 							desc.mipSlice = t.startingMip;
 							desc.planeSlice = 0;
 							if(t.flags.has(Is3D)){
-								desc.wSlice = t.get_layerCount();
+								desc.wSlice = t.layerCount;
 							}
 							if( arr ) {
 								desc.firstArraySlice = 0;
-								desc.arraySize = 1;
+								desc.arraySize = t.layerCount;
 							}
 							Driver.createUnorderedAccessView(t.t.res, null, desc, regs.srv.offset(uavIndex * frame.srvHeap.stride));
 							uavIndex++;
