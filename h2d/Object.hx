@@ -816,6 +816,26 @@ class Object #if (domkit && !domkit_heaps) implements domkit.Model<h2d.Object> #
 			if( view.yMin < -1 ) view.yMin = -1;
 			if( view.xMax > 1 ) view.xMax = 1;
 			if( view.yMax > 1 ) view.yMax = 1;
+			if( ctx.hasRenderZone ) {
+				var x1 = ctx.renderX, y1 = ctx.renderY, x2 = x1 + ctx.renderW, y2 = y1 + ctx.renderH;
+				if( ctx.inFilter != null ) {
+					var f1 = ctx.baseShader.filterMatrixA;
+					var f2 = ctx.baseShader.filterMatrixB;
+					var rx1 = x1 * f1.x + y1 * f1.y + f1.z;
+					var ry1 = x1 * f2.x + y1 * f2.y + f2.z;
+					var rx2 = x2 * f1.x + y2 * f1.y + f1.z;
+					var ry2 = x2 * f2.x + y2 * f2.y + f2.z;
+					x1 = rx1; y1 = ry1; x2 = rx2; y2 = ry2;
+				}
+				var vx1 = x1 * ctx.viewA + y1 * ctx.viewC + ctx.viewX;
+				var vy1 = x1 * ctx.viewB + y1 * ctx.viewD + ctx.viewY;
+				var vx2 = x2 * ctx.viewA + y2 * ctx.viewC + ctx.viewX;
+				var vy2 = x2 * ctx.viewB + y2 * ctx.viewD + ctx.viewY;
+				view.xMin = Math.max(view.xMin, Math.min(vx1, vx2));
+				view.yMin = Math.max(view.yMin, Math.min(vy1, vy2));
+				view.xMax = Math.min(view.xMax, Math.max(vx1, vx2));
+				view.yMax = Math.min(view.yMax, Math.max(vy1, vy2));
+			}
 		}
 		if( view.xMin >= view.xMax || view.yMin >= view.yMax ) {
 			bounds.empty();
