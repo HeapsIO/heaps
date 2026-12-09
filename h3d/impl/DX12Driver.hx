@@ -642,20 +642,22 @@ class ResourceHeapAllocator {
 	public static inline var DEFAULT_ALIGN = 65536;
 
 	public var pageSize(default,null) : Int;
-	public var pages(default,null) : Array<ResourceHeapPage> = [];
-	var name : String;
+	public var pages(default,null) : Array<ResourceHeapPage> = [];	var name : String;
 	var heapDesc : HeapDesc;
 	var allocInfo : ResourceAllocationInfo;
 
-	public function new( pageSize, buffers ) {
+	public function new( pageSize, buffers, targets = false ) {
 		this.pageSize = pageSize;
-		name = buffers ? "BufferHeap#" : "TextureHeap#";
+		name = buffers ? "BufferHeap#" : targets ? "TargetHeap#" : "TextureHeap#";
 		heapDesc = new HeapDesc();
 		heapDesc.sizeInBytes = pageSize;
 		heapDesc.properties.type = DEFAULT;
 		heapDesc.alignment = DEFAULT_ALIGN;
 		if( buffers ) {
 			heapDesc.flags.set(DENY_RT_DS_TEXTURES);
+			heapDesc.flags.set(DENY_NON_RT_DS_TEXTURES);
+		} else if( targets ) {
+			heapDesc.flags.set(DENY_BUFFERS);
 			heapDesc.flags.set(DENY_NON_RT_DS_TEXTURES);
 		} else {
 			heapDesc.flags.set(DENY_BUFFERS);
@@ -682,7 +684,16 @@ class ResourceHeapAllocator {
 		return allocInfo.sizeInBytes.low;
 	}
 
-	public function alloc( rd : ResourceData, desc : ResourceDesc, size : Int, state : ResourceState ) : GpuResource {
+	public function getTargetAllocSize( t : h3d.mat.Texture, desc : ResourceDesc, maxSize : Int ) {
+		if( t.mipLevels > 1 || t.layerCount > 1 || desc.sampleDesc.count > 1 )
+			return -1;
+		desc.alignment = 0;
+		Dx12.getResourceAllocationInfo(desc, allocInfo);
+		var size = allocInfo.sizeInBytes.low;
+		return size > maxSize ? -1 : size;
+	}
+
+	public function alloc( rd : ResourceData, desc : ResourceDesc, size : Int, state : ResourceState, ?clear : ClearValue ) : GpuResource {
 		var align = desc.alignment.low == 0 ? DEFAULT_ALIGN : desc.alignment.low;
 		var page = null, pos = -1;
 		for( p in pages ) {
@@ -702,7 +713,7 @@ class ResourceHeapAllocator {
 			pages.push(page);
 			pos = page.alloc(size, align);
 		}
-		var res = Dx12.createPlacedResource(page.heap, pos, desc, state, null);
+		var res = Dx12.createPlacedResource(page.heap, pos, desc, state, clear);
 		if( res == null ) {
 			freeBlock(page, pos, size);
 			return null;
@@ -765,6 +776,7 @@ class DX12Driver extends h3d.impl.Driver {
 	var frames : Array<DxFrame>;
 	#if ((hldx >= version("2.0.0")) || (js && dx12))
 	var textureHeap : ResourceHeapAllocator;
+	var targetHeap : ResourceHeapAllocator;
 	var bufferHeap : ResourceHeapAllocator;
 	var allocInfo = new ResourceAllocationInfo();
 	#end
@@ -851,6 +863,8 @@ class DX12Driver extends h3d.impl.Driver {
 	public static var TEXTURE_HEAP_SIZE = 16 * 1024 * 1024;
 	public static var BUFFER_HEAP_SIZE = 64 * 1024 * 1024;
 	public static var BUFFER_HEAP_MAX_ALLOC = 16 * 1024 * 1024;
+	public static var TARGET_HEAP_SIZE = 4 * 1024 * 1024;
+	public static var TARGET_HEAP_MAX_ALLOC = 128 * 128 * 4;
 	public static var DEFAULT_DEPTH_FORMAT : h3d.mat.Data.TextureFormat = Depth24Stencil8;
 	public static var DEFAULT_DEPTH_VALUE = 1.0;
 	public static var INITIAL_RT_COUNT = 1024;
@@ -971,6 +985,7 @@ class DX12Driver extends h3d.impl.Driver {
 		#if ((hldx >= version("2.0.0")) || (js && dx12))
 		textureHeap = TEXTURE_HEAP_SIZE > 0 ? new ResourceHeapAllocator(TEXTURE_HEAP_SIZE, false) : null;
 		bufferHeap = BUFFER_HEAP_SIZE > 0 ? new ResourceHeapAllocator(BUFFER_HEAP_SIZE, true) : null;
+		targetHeap = TARGET_HEAP_SIZE > 0 ? new ResourceHeapAllocator(TARGET_HEAP_SIZE, false, true) : null;
 		#end
 
 		nativeDevice = Driver.getDevice();
@@ -1205,7 +1220,7 @@ class DX12Driver extends h3d.impl.Driver {
 					var prev = tex.t;
 					tex.t = allocCheck(() -> allocTexture(tex));
 					@:privateAccess tex.t.clearColorChanges = prev.clearColorChanges;
-					frame.toRelease.push(prev.res);
+					disposeResource(prev);
 					disposeTextureViews(prev);
 					markUsed(tex);
 					Driver.createRenderTargetView(tex.t.res, lastRtvDesc, tmp.renderTargets[i]);
@@ -2755,9 +2770,10 @@ class DX12Driver extends h3d.impl.Driver {
 
 		td.state = td.targetState = isRT ? RENDER_TARGET : COMMON;
 		#if ((hldx >= version("2.0.0")) || (js && dx12))
-		var placedSize = textureHeap == null || isRT || t.flags.has(Writable) ? -1 : textureHeap.getAllocSize(t, desc);
+		var heap = isRT ? targetHeap : textureHeap;
+		var placedSize = heap == null || t.flags.has(Writable) ? -1 : isRT ? heap.getTargetAllocSize(t, desc, TARGET_HEAP_MAX_ALLOC) : heap.getAllocSize(t, desc);
 		if( placedSize > 0 )
-			td.res = textureHeap.alloc(td, desc, placedSize, td.state);
+			td.res = heap.alloc(td, desc, placedSize, td.state, clear);
 		else
 		#end
 		td.res = Driver.createCommittedResource(tmp.heap, flags, desc, td.state, clear);
@@ -2831,7 +2847,7 @@ class DX12Driver extends h3d.impl.Driver {
 			t.t.res.release();
 			t.t.res = null;
 			#if ((hldx >= version("2.0.0")) || (js && dx12))
-			textureHeap?.free(t.t);
+			t.t.page?.owner.free(t.t);
 			#end
 		} else {
 			disposeResource(t.t);
