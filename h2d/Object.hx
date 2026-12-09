@@ -817,6 +817,10 @@ class Object #if (domkit && !domkit_heaps) implements domkit.Model<h2d.Object> #
 			if( view.xMax > 1 ) view.xMax = 1;
 			if( view.yMax > 1 ) view.yMax = 1;
 		}
+		if( view.xMin >= view.xMax || view.yMin >= view.yMax ) {
+			bounds.empty();
+			return;
+		}
 
 		// inverse our matrix
 		var invDet = 1 / (matA * matD - matB * matC);
