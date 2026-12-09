@@ -57,6 +57,11 @@ class TextInput extends Text {
 	public var insertTabs : Null<String>;
 
 	/**
+		If set, the user cannot type or paste text beyond this number of characters (unicode code points).
+	**/
+	public var maxLength : Null<Int>;
+
+	/**
 		When disabled, showSoftwareKeyboard will not be called.
 	**/
 	public var useSoftwareKeyboard : Bool = true;
@@ -399,6 +404,17 @@ class TextInput extends Text {
 	}
 
 	function inputText( t : String ) {
+		if( maxLength != null ) {
+			var room = maxLength - (text : UnicodeString).length;
+			if( selectionRange != null ) {
+				var start = getTextPos(selectionRange.start);
+				room += (text.substr(start, getTextPos(selectionRange.start + selectionRange.length) - start) : UnicodeString).length;
+			}
+			if( (t : UnicodeString).length > room ) {
+				if( room <= 0 && selectionRange == null ) return;
+				t = room <= 0 ? "" : (t : UnicodeString).substr(0, room);
+			}
+		}
 		beforeChange();
 		if( selectionRange != null )
 			cutSelection();
