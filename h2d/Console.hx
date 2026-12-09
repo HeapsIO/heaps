@@ -103,7 +103,7 @@ class Console #if !macro extends h2d.Object #end {
 		@param font The font to use for console text input and log.
 		@param parent An optional parent `h2d.Object` instance to which Console adds itself if set.
 	**/
-	public function new(font:h2d.Font,?parent) {
+	public function new(font:h2d.Font, ?parent) {
 		super(parent);
 		logTxt = new h2d.HtmlText(font, this);
 		height = Math.ceil(logTxt.font.lineHeight) + 2;
@@ -277,7 +277,7 @@ class Console #if !macro extends h2d.Object #end {
 	function showHelp( ?command : String ) {
 		var all;
 		if( command == null ) {
-			all = Lambda.array( { iterator : function() return commands.keys() } );
+			all = [for( c in commands.keys() ) c];
 			all.sort(Reflect.compare);
 			all.remove("help");
 			all.push("help");
@@ -407,12 +407,7 @@ class Console #if !macro extends h2d.Object #end {
 	}
 
 	function handleCmdChange() {
-		hintTxt.visible = autoComplete;
-		if (autoComplete) {
-			hintTxt.text = getCommandSuggestion(tf.text);
-		} else {
-			hintTxt.text = "";
-		}
+		hintTxt.text = autoComplete ? getCommandSuggestion(tf.text) : "";
 	}
 
 	function handleCommand( command : String ) {
@@ -424,7 +419,6 @@ class Console #if !macro extends h2d.Object #end {
 		}
 		logs.push(command);
 		logIndex = -1;
-
 
 		var args = [];
 		var c = '';
@@ -521,7 +515,6 @@ class Console #if !macro extends h2d.Object #end {
 				// if we take a single string, let's pass the whole args (allows spaces)
 				return loneArg ? StringTools.trim(command.substr(args[0].length)) : v;
 			case AEnum(values):
-				var found = false;
 				for( v2 in values ) {
 					if( v == v2 )
 						return v2;
@@ -529,10 +522,9 @@ class Console #if !macro extends h2d.Object #end {
 				log('$v should be [${values.join("|")}] for argument $name', errorColor);
 				return null;
 			case AArray(t):
-				log('Cannot have nested arrays for argument $name');
+				log('Cannot have nested arrays for argument $name', errorColor);
 				return null;
 			}
-			return null;
 		}
 
 		var vargs = new Array<Dynamic>();
