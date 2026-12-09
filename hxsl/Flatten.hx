@@ -159,7 +159,7 @@ class Flatten {
 				case TArray(t, _) if( t.isTexture() ):
 					eindex = toInt(mapExpr(eindex));
 					access(a, t, vp, AOffset(a,1,eindex));
-				case TBuffer(TInt|TFloat,_), TVec(_, VFloat|VInt):
+				case TBuffer(TInt|TFloat,_), TVec(_, VFloat|VInt), TMat2, TMat3, TMat3x4, TMat4:
 					e.mapOpt(mapExprFun);
 				case TArray(t, _), TBuffer(t, _):
 					var stride = varSize4Bytes(t, a.t);
