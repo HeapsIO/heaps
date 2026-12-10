@@ -78,6 +78,11 @@ class Console #if !macro extends h2d.Object #end {
 	public static var ERROR_COLOR = 0xC00000;
 
 	/**
+		The maximum number of commands listed in the suggestions panel.
+	**/
+	public static var MAX_SUGGESTIONS = 10;
+
+	/**
 		The text character which should be pressed in order to automatically show console input.
 	**/
 	public var shortKeyChar : Int = "/".code;
@@ -101,6 +106,7 @@ class Console #if !macro extends h2d.Object #end {
 	var logFlow : h2d.Flow;
 	var logTxt : h2d.HtmlText;
 	var logTxtProperties : h2d.Flow.FlowProperties;
+	var suggestionsFlow : h2d.Flow;
 	var inputFlow : h2d.Flow;
 	var input : h2d.TextInput;
 	var hint : h2d.Text;
@@ -123,17 +129,27 @@ class Console #if !macro extends h2d.Object #end {
 		logFlow.overflow = Hidden;
 		logFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.25);
 		logFlow.paddingLeft = 2;
+		logFlow.fillWidth = true;
 		logFlow.visible = false;
 
 		logTxt = new h2d.HtmlText(font, logFlow);
 		logTxt.dropShadow = { dx : 0, dy : 1, color : 0, alpha : 0.5 };
 		logTxtProperties = logFlow.getProperties(logTxt);
 
+		suggestionsFlow = new h2d.Flow(root);
+		suggestionsFlow.layout = Vertical;
+		suggestionsFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.5);
+		suggestionsFlow.paddingHorizontal = 2;
+		suggestionsFlow.paddingVertical = 1;
+		suggestionsFlow.fillWidth = true;
+		suggestionsFlow.visible = false;
+
 		inputFlow = new h2d.Flow(root);
 		inputFlow.layout = Stack;
-		inputFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.5);
+		inputFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.75);
 		inputFlow.paddingHorizontal = 2;
 		inputFlow.paddingVertical = 1;
+		inputFlow.fillWidth = true;
 		inputFlow.visible = false;
 
 		hint = new h2d.Text(font, inputFlow);
@@ -252,6 +268,7 @@ class Console #if !macro extends h2d.Object #end {
 	**/
 	public function hide() {
 		inputFlow.visible = false;
+		suggestionsFlow.visible = false;
 		input.text = "";
 		hint.text = "";
 		input.cursorIndex = -1;
@@ -287,14 +304,10 @@ class Console #if !macro extends h2d.Object #end {
 	override function sync(ctx:h2d.RenderContext) {
 		var scene = ctx.scene;
 		if( scene != null ) {
-			var halfWidth = Std.int(scene.width / 2);
-			logFlow.minWidth = halfWidth;
-			logFlow.maxWidth = Std.int(scene.width);
-			var width = hxd.Math.imax(halfWidth, logFlow.outerWidth);
-			inputFlow.minWidth = inputFlow.maxWidth = width;
-			input.maxWidth = width - inputFlow.paddingLeft - inputFlow.paddingRight;
+			root.minWidth = root.maxWidth = Std.int(scene.width / 2);
 			height = Math.ceil(inputFlow.outerHeight);
-			logFlow.maxHeight = Std.int(scene.height / 3) - height;
+			var suggestionsHeight = suggestionsFlow.visible ? suggestionsFlow.outerHeight : 0;
+			logFlow.maxHeight = Std.int(scene.height / 3) - height - suggestionsHeight;
 			var logOffset = hxd.Math.imin(0, logFlow.maxHeight - Math.ceil(logTxt.textHeight));
 			if( logTxtProperties.offsetY != logOffset ) {
 				logTxtProperties.offsetY = logOffset;
@@ -413,6 +426,7 @@ class Console #if !macro extends h2d.Object #end {
 			input.text = "";
 
 			hint.text = "";
+			refreshSuggestions();
 			if (autoComplete) {
 				var suggestion = getCommandSuggestion(cmd);
 				if (suggestion != "") {
@@ -429,6 +443,7 @@ class Console #if !macro extends h2d.Object #end {
 				if (hint.text != "") {
 					input.text = hint.text + " ";
 					input.cursorIndex = input.text.length;
+					refreshSuggestions();
 				}
 			}
 		case Key.ESCAPE:
@@ -464,6 +479,31 @@ class Console #if !macro extends h2d.Object #end {
 
 	function handleCmdChange() {
 		hint.text = autoComplete ? getCommandSuggestion(input.text) : "";
+		refreshSuggestions();
+	}
+
+	function getSuggestions( cmd : String ) : Array<String> {
+		if( cmd.charCodeAt(0) == shortKeyChar )
+			cmd = cmd.substr(1);
+		if( cmd == "" || cmd.indexOf(" ") >= 0 )
+			return [];
+		var lowCmd = cmd.toLowerCase();
+		var suggestions = [];
+		for( command in commands.keys() )
+			if( StringTools.startsWith(command.toLowerCase(), lowCmd) )
+				suggestions.push(command);
+		suggestions.sort(Reflect.compare);
+		return suggestions.slice(0, MAX_SUGGESTIONS);
+	}
+
+	function refreshSuggestions() {
+		suggestionsFlow.removeChildren();
+		var suggestions = autoComplete ? getSuggestions(input.text) : [];
+		suggestionsFlow.visible = suggestions.length > 0;
+		for( command in suggestions ) {
+			var text = new h2d.Text(input.font, suggestionsFlow);
+			text.text = ~/\s+/g.replace(getHelpStr(command), " ");
+		}
 	}
 
 	function handleCommand( command : String ) {
