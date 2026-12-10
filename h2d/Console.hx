@@ -159,7 +159,6 @@ class Console #if !macro extends h2d.Object #end {
 		input.onKeyDown = handleKey;
 		input.onChange = handleCmdChange;
 		input.onFocusLost = function(_) hide();
-		height = Math.ceil(inputFlow.outerHeight);
 
 		resetCommands();
 	}
