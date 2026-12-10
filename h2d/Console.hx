@@ -94,16 +94,16 @@ class Console #if !macro extends h2d.Object #end {
 	var curCmd : String;
 
 	var lastLogTime : Float;
-	var logDY : Float = 0;
-	var logH : Float = 0;
-	var logChanged = false;
 
 	var height : Int;
 
-	var inputBar : h2d.Flow;
-	var tf : h2d.TextInput;
-	var hintTxt : h2d.Text;
+	var root : h2d.Flow;
+	var logFlow : h2d.Flow;
 	var logTxt : h2d.HtmlText;
+	var logTxtProperties : h2d.Flow.FlowProperties;
+	var inputFlow : h2d.Flow;
+	var input : h2d.TextInput;
+	var hint : h2d.Text;
 
 	/**
 		Create a new Console instance using the provided font and parent.
@@ -115,26 +115,35 @@ class Console #if !macro extends h2d.Object #end {
 		history = [];
 		historyIndex = -1;
 
-		logTxt = new h2d.HtmlText(font, this);
-		logTxt.x = 2;
+		root = new h2d.Flow(this);
+		root.layout = Vertical;
+
+		logFlow = new h2d.Flow(root);
+		logFlow.layout = Vertical;
+		logFlow.overflow = Hidden;
+		logFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.25);
+		logFlow.paddingLeft = 2;
+		logFlow.visible = false;
+
+		logTxt = new h2d.HtmlText(font, logFlow);
 		logTxt.dropShadow = { dx : 0, dy : 1, color : 0, alpha : 0.5 };
-		logTxt.visible = false;
+		logTxtProperties = logFlow.getProperties(logTxt);
 
-		inputBar = new h2d.Flow(this);
-		inputBar.layout = Stack;
-		inputBar.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.5);
-		inputBar.paddingHorizontal = 2;
-		inputBar.paddingVertical = 1;
-		inputBar.visible = false;
+		inputFlow = new h2d.Flow(root);
+		inputFlow.layout = Stack;
+		inputFlow.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.5);
+		inputFlow.paddingHorizontal = 2;
+		inputFlow.paddingVertical = 1;
+		inputFlow.visible = false;
 
-		hintTxt = new h2d.Text(font, inputBar);
-		hintTxt.alpha = 0.5;
+		hint = new h2d.Text(font, inputFlow);
+		hint.alpha = 0.5;
 
-		tf = new h2d.TextInput(font, inputBar);
-		tf.onKeyDown = handleKey;
-		tf.onChange = handleCmdChange;
-		tf.onFocusLost = function(_) hide();
-		height = Math.ceil(inputBar.outerHeight);
+		input = new h2d.TextInput(font, inputFlow);
+		input.onKeyDown = handleKey;
+		input.onChange = handleCmdChange;
+		input.onFocusLost = function(_) hide();
+		height = Math.ceil(inputFlow.outerHeight);
 
 		resetCommands();
 	}
@@ -235,26 +244,30 @@ class Console #if !macro extends h2d.Object #end {
 		Checks if the Console is currently shown.
 	**/
 	public function isActive() {
-		return inputBar.visible;
+		return inputFlow.visible;
 	}
 
 	/**
 		Hides the Console.
 	**/
 	public function hide() {
-		inputBar.visible = false;
-		tf.text = "";
-		hintTxt.text = "";
-		tf.cursorIndex = -1;
+		inputFlow.visible = false;
+		input.text = "";
+		hint.text = "";
+		input.cursorIndex = -1;
 	}
 
 	/**
 		Shows and focuses the Console.
 	**/
 	public function show() {
-		inputBar.visible = true;
-		tf.focus();
-		tf.cursorIndex = tf.text.length;
+		inputFlow.visible = true;
+		if( logTxt.text != "" ) {
+			logFlow.alpha = 1;
+			logFlow.visible = true;
+		}
+		input.focus();
+		input.cursorIndex = input.text.length;
 		historyIndex = -1;
 	}
 
@@ -264,36 +277,38 @@ class Console #if !macro extends h2d.Object #end {
 		@param color Optional custom text color.
 	**/
 	public function log( text : String, ?color ) {
-		if( color == null ) color = tf.textColor;
+		if( color == null ) color = input.textColor;
 		logTxt.text = logTxt.text + '<font color="#${StringTools.hex(color&0xFFFFFF,6)}">${StringTools.htmlEscape(text)}</font><br/>';
-		logChanged = true;
-		logTxt.alpha = 1;
-		logTxt.visible = true;
+		logFlow.alpha = 1;
+		logFlow.visible = true;
 		lastLogTime = haxe.Timer.stamp();
 	}
 
 	override function sync(ctx:h2d.RenderContext) {
 		var scene = ctx.scene;
 		if( scene != null ) {
-			inputBar.minWidth = inputBar.maxWidth = scene.width;
-			tf.maxWidth = scene.width - inputBar.paddingLeft - inputBar.paddingRight;
-			height = Math.ceil(inputBar.outerHeight);
-			x = 0;
-			y = scene.height - height * scaleY;
-		}
-		var log = logTxt;
-		var h = log.textHeight;
-		if( logChanged && logDY != 0 ) logDY += h - logH;
-		logChanged = false;
-		logH = h;
-		if( log.visible ) {
-			log.y = inputBar.y - h + logDY;
-			var dt = haxe.Timer.stamp() - lastLogTime;
-			if( dt > HIDE_LOG_TIMEOUT && !inputBar.visible ) {
-				log.alpha -= ctx.elapsedTime * 4;
-				if( log.alpha <= 0 )
-					log.visible = false;
+			var halfWidth = Std.int(scene.width / 2);
+			logFlow.minWidth = halfWidth;
+			logFlow.maxWidth = Std.int(scene.width);
+			var width = hxd.Math.imax(halfWidth, logFlow.outerWidth);
+			inputFlow.minWidth = inputFlow.maxWidth = width;
+			input.maxWidth = width - inputFlow.paddingLeft - inputFlow.paddingRight;
+			height = Math.ceil(inputFlow.outerHeight);
+			logFlow.maxHeight = Std.int(scene.height / 3) - height;
+			var logOffset = hxd.Math.imin(0, logFlow.maxHeight - Math.ceil(logTxt.textHeight));
+			if( logTxtProperties.offsetY != logOffset ) {
+				logTxtProperties.offsetY = logOffset;
+				logFlow.needReflow = true;
 			}
+		}
+		if( logFlow.visible && !inputFlow.visible && haxe.Timer.stamp() - lastLogTime > HIDE_LOG_TIMEOUT ) {
+			logFlow.alpha -= ctx.elapsedTime * 4;
+			if( logFlow.alpha <= 0 )
+				logFlow.visible = false;
+		}
+		if( scene != null ) {
+			x = 0;
+			y = scene.height - root.outerHeight * scaleY;
 		}
 		super.sync(ctx);
 	}
@@ -310,15 +325,8 @@ class Console #if !macro extends h2d.Object #end {
 
 	function onEvent( e : hxd.Event ) {
 		switch( e.kind ) {
-		case EWheel:
-			if( logTxt.visible ) {
-				logDY -= tf.font.lineHeight * e.wheelDelta * 3;
-				if( logDY < 0 ) logDY = 0;
-				if( logDY > logTxt.textHeight ) logDY = logTxt.textHeight;
-				e.propagate = false;
-			}
 		case ETextInput:
-			if( e.charCode == shortKeyChar && !inputBar.visible && getScene().getFocus() == null )
+			if( e.charCode == shortKeyChar && !inputFlow.visible && getScene().getFocus() == null )
 				show();
 		default:
 		}
@@ -397,14 +405,14 @@ class Console #if !macro extends h2d.Object #end {
 	}
 
 	function handleKey( e : hxd.Event ) {
-		if( !inputBar.visible )
+		if( !inputFlow.visible )
 			return;
 		switch( e.keyCode ) {
 		case Key.ENTER, Key.NUMPAD_ENTER:
-			var cmd = tf.text;
-			tf.text = "";
+			var cmd = input.text;
+			input.text = "";
 
-			hintTxt.text = "";
+			hint.text = "";
 			if (autoComplete) {
 				var suggestion = getCommandSuggestion(cmd);
 				if (suggestion != "") {
@@ -413,14 +421,14 @@ class Console #if !macro extends h2d.Object #end {
 			}
 
 			handleCommand(cmd);
-			if( !logTxt.visible ) inputBar.visible = false;
+			if( !logFlow.visible ) inputFlow.visible = false;
 			e.cancel = true;
 			return;
 		case Key.TAB:
 			if (autoComplete) {
-				if (hintTxt.text != "") {
-					tf.text = hintTxt.text + " ";
-					tf.cursorIndex = tf.text.length;
+				if (hint.text != "") {
+					input.text = hint.text + " ";
+					input.cursorIndex = input.text.length;
 				}
 			}
 		case Key.ESCAPE:
@@ -428,7 +436,7 @@ class Console #if !macro extends h2d.Object #end {
 		case Key.UP:
 			if(history.length == 0 || historyIndex == 0) return;
 			if(historyIndex == -1) {
-				curCmd = tf.text;
+				curCmd = input.text;
 				historyIndex = history.length - 1;
 			}
 			else {
@@ -436,26 +444,26 @@ class Console #if !macro extends h2d.Object #end {
 				while(current == history[historyIndex] && historyIndex > 0)
 					historyIndex--;
 			}
-			tf.text = history[historyIndex];
-			tf.cursorIndex = tf.text.length;
+			input.text = history[historyIndex];
+			input.cursorIndex = input.text.length;
 		case Key.DOWN:
-			if(tf.text == curCmd) return;
+			if(input.text == curCmd) return;
 			var current = history[historyIndex];
 			while(current == history[historyIndex] && historyIndex < history.length - 1)
 				historyIndex++;
 			if(historyIndex == history.length - 1) {
-				tf.text = curCmd == null ? "" : curCmd;
-				tf.cursorIndex = tf.text.length;
+				input.text = curCmd == null ? "" : curCmd;
+				input.cursorIndex = input.text.length;
 				historyIndex = -1;
 				return;
 			}
-			tf.text = history[historyIndex];
-			tf.cursorIndex = tf.text.length;
+			input.text = history[historyIndex];
+			input.cursorIndex = input.text.length;
 		}
 	}
 
 	function handleCmdChange() {
-		hintTxt.text = autoComplete ? getCommandSuggestion(tf.text) : "";
+		hint.text = autoComplete ? getCommandSuggestion(input.text) : "";
 	}
 
 	function handleCommand( command : String ) {
