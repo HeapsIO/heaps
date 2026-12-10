@@ -72,31 +72,39 @@ class Console #if !macro extends h2d.Object #end {
 	**/
 	public static var HIDE_LOG_TIMEOUT = 3.;
 
-	var width : Int;
-	var height : Int;
-	var bg : h2d.Bitmap;
-	var tf : h2d.TextInput;
-	var hintTxt: h2d.Text;
-	var logTxt : h2d.HtmlText;
-	var lastLogTime : Float;
-	var commands : Map < String, { help : String, args : Array<ConsoleArgDesc>, callb : Dynamic } > ;
-	var aliases : Map<String,String>;
-	var logDY : Float = 0;
-	var logH : Float = 0;
-	var logChanged = false;
-	var logs : Array<String>;
-	var logIndex:Int;
-	var curCmd:String;
-	var errorColor = 0xC00000;
+	/**
+		The color of the error messages.
+	**/
+	public static var ERROR_COLOR = 0xC00000;
 
 	/**
 		The text character which should be pressed in order to automatically show console input.
 	**/
 	public var shortKeyChar : Int = "/".code;
+
 	/**
 		Provide an auto-complete on Enter/Tab key and command completion hints.
 	**/
 	public var autoComplete : Bool = true;
+
+	var commands : Map<String, { help : String, args : Array<ConsoleArgDesc>, callb : Dynamic }>;
+	var aliases : Map<String, String>;
+	var history : Array<String>;
+	var historyIndex : Int;
+	var curCmd : String;
+
+	var lastLogTime : Float;
+	var logDY : Float = 0;
+	var logH : Float = 0;
+	var logChanged = false;
+
+	var width : Int;
+	var height : Int;
+
+	var bg : h2d.Bitmap;
+	var tf : h2d.TextInput;
+	var hintTxt : h2d.Text;
+	var logTxt : h2d.HtmlText;
 
 	/**
 		Create a new Console instance using the provided font and parent.
@@ -110,8 +118,8 @@ class Console #if !macro extends h2d.Object #end {
 		logTxt.x = 2;
 		logTxt.dropShadow = { dx : 0, dy : 1, color : 0, alpha : 0.5 };
 		logTxt.visible = false;
-		logs = [];
-		logIndex = -1;
+		history = [];
+		historyIndex = -1;
 		bg = new h2d.Bitmap(h2d.Tile.fromColor(0,1,1,0.5), this);
 		bg.visible = false;
 
@@ -139,7 +147,6 @@ class Console #if !macro extends h2d.Object #end {
 		aliases = new Map();
 		addCommand("help", "Show help", [ { name : "command", t : AString, opt : true } ], showHelp);
 		addCommand("cls", "Clear console", [], function() {
-			logs = [];
 			logTxt.text = "";
 		});
 		addAlias("?", "help");
@@ -224,6 +231,73 @@ class Console #if !macro extends h2d.Object #end {
 		handleCommand(commandLine);
 	}
 
+	/**
+		Checks if the Console is currently shown.
+	**/
+	public function isActive() {
+		return bg.visible;
+	}
+
+	/**
+		Hides the Console.
+	**/
+	public function hide() {
+		bg.visible = false;
+		tf.text = "";
+		hintTxt.text = "";
+		tf.cursorIndex = -1;
+	}
+
+	/**
+		Shows and focuses the Console.
+	**/
+	public function show() {
+		bg.visible = true;
+		tf.focus();
+		tf.cursorIndex = tf.text.length;
+		historyIndex = -1;
+	}
+
+	/**
+		Print to the console log.
+		@param text The text to show in the log message.
+		@param color Optional custom text color.
+	**/
+	public function log( text : String, ?color ) {
+		if( color == null ) color = tf.textColor;
+		logTxt.text = logTxt.text + '<font color="#${StringTools.hex(color&0xFFFFFF,6)}">${StringTools.htmlEscape(text)}</font><br/>';
+		logChanged = true;
+		logTxt.alpha = 1;
+		logTxt.visible = true;
+		lastLogTime = haxe.Timer.stamp();
+	}
+
+	override function sync(ctx:h2d.RenderContext) {
+		var scene = ctx.scene;
+		if( scene != null ) {
+			x = 0;
+			y = scene.height - height*scaleY;
+			width = scene.width;
+			tf.maxWidth = width;
+			bg.tile.scaleToSize(width, height);
+		}
+		var log = logTxt;
+		var h = log.textHeight;
+		if( logChanged && logDY != 0 ) logDY += h - logH;
+		logChanged = false;
+		logH = h;
+		if( log.visible ) {
+			log.y = bg.y - h + logDY;
+			var dt = haxe.Timer.stamp() - lastLogTime;
+			if( dt > HIDE_LOG_TIMEOUT && !bg.visible ) {
+				log.alpha -= ctx.elapsedTime * 4;
+				if( log.alpha <= 0 )
+					log.visible = false;
+			}
+		}
+		super.sync(ctx);
+	}
+
 	override function onAdd() {
 		super.onAdd();
 		@:privateAccess getScene().window.addEventTarget(onEvent);
@@ -274,6 +348,7 @@ class Console #if !macro extends h2d.Object #end {
 			str += " : " + c.help;
 		return str;
 	}
+
 	function showHelp( ?command : String ) {
 		var all;
 		if( command == null ) {
@@ -290,33 +365,6 @@ class Console #if !macro extends h2d.Object #end {
 		for( cmdName in all ) {
 			log(getHelpStr(cmdName));
 		}
-	}
-
-	/**
-		Checks if the Console is currently shown.
-	**/
-	public function isActive() {
-		return bg.visible;
-	}
-
-	/**
-		Hides the Console.
-	**/
-	public function hide() {
-		bg.visible = false;
-		tf.text = "";
-		hintTxt.text = "";
-		tf.cursorIndex = -1;
-	}
-
-	/**
-		Shows and focuses the Console.
-	**/
-	public function show() {
-		bg.visible = true;
-		tf.focus();
-		tf.cursorIndex = tf.text.length;
-		logIndex = -1;
 	}
 
 	function getCommandSuggestion(cmd : String) : String {
@@ -378,30 +426,30 @@ class Console #if !macro extends h2d.Object #end {
 		case Key.ESCAPE:
 			hide();
 		case Key.UP:
-			if(logs.length == 0 || logIndex == 0) return;
-			if(logIndex == -1) {
+			if(history.length == 0 || historyIndex == 0) return;
+			if(historyIndex == -1) {
 				curCmd = tf.text;
-				logIndex = logs.length - 1;
+				historyIndex = history.length - 1;
 			}
 			else {
-				var curLog = logs[logIndex];
-				while(curLog == logs[logIndex] && logIndex > 0)
-					logIndex--;
+				var current = history[historyIndex];
+				while(current == history[historyIndex] && historyIndex > 0)
+					historyIndex--;
 			}
-			tf.text = logs[logIndex];
+			tf.text = history[historyIndex];
 			tf.cursorIndex = tf.text.length;
 		case Key.DOWN:
 			if(tf.text == curCmd) return;
-			var curLog = logs[logIndex];
-			while(curLog == logs[logIndex] && logIndex < logs.length - 1)
-				logIndex++;
-			if(logIndex == logs.length - 1) {
+			var current = history[historyIndex];
+			while(current == history[historyIndex] && historyIndex < history.length - 1)
+				historyIndex++;
+			if(historyIndex == history.length - 1) {
 				tf.text = curCmd == null ? "" : curCmd;
 				tf.cursorIndex = tf.text.length;
-				logIndex = -1;
+				historyIndex = -1;
 				return;
 			}
-			tf.text = logs[logIndex];
+			tf.text = history[historyIndex];
 			tf.cursorIndex = tf.text.length;
 		}
 	}
@@ -417,8 +465,8 @@ class Console #if !macro extends h2d.Object #end {
 			hide();
 			return;
 		}
-		logs.push(command);
-		logIndex = -1;
+		history.push(command);
+		historyIndex = -1;
 
 		var args = [];
 		var c = '';
@@ -460,7 +508,7 @@ class Console #if !macro extends h2d.Object #end {
 			case "'" | '"':
 				var string = readString(c);
 				if (string == null) {
-					log('Bad formated string', errorColor);
+					log('Bad formated string', ERROR_COLOR);
 					return;
 				}
 
@@ -483,7 +531,7 @@ class Console #if !macro extends h2d.Object #end {
 		if( aliases.exists(cmdName) ) cmdName = aliases.get(cmdName);
 		var cmd = commands.get(cmdName);
 		if( cmd == null ) {
-			log('Unknown command "${cmdName}"',errorColor);
+			log('Unknown command "${cmdName}"',ERROR_COLOR);
 			return;
 		}
 
@@ -492,14 +540,14 @@ class Console #if !macro extends h2d.Object #end {
 			case AInt:
 				var i = Std.parseInt(v);
 				if( i == null ) {
-					log('$v should be Int for argument $name',errorColor);
+					log('$v should be Int for argument $name',ERROR_COLOR);
 					return null;
 				}
 				return i;
 			case AFloat:
 				var f = Std.parseFloat(v);
 				if( Math.isNaN(f) ) {
-					log('$v should be Float for argument $name',errorColor);
+					log('$v should be Float for argument $name',ERROR_COLOR);
 					return null;
 				}
 				return f;
@@ -508,7 +556,7 @@ class Console #if !macro extends h2d.Object #end {
 				case "true", "1": return true;
 				case "false", "0": return false;
 				default:
-					log('$v should be Bool for argument $name',errorColor);
+					log('$v should be Bool for argument $name',ERROR_COLOR);
 					return null;
 				}
 			case AString:
@@ -519,10 +567,10 @@ class Console #if !macro extends h2d.Object #end {
 					if( v == v2 )
 						return v2;
 				}
-				log('$v should be [${values.join("|")}] for argument $name', errorColor);
+				log('$v should be [${values.join("|")}] for argument $name', ERROR_COLOR);
 				return null;
 			case AArray(t):
-				log('Cannot have nested arrays for argument $name', errorColor);
+				log('Cannot have nested arrays for argument $name', ERROR_COLOR);
 				return null;
 			}
 		}
@@ -533,7 +581,7 @@ class Console #if !macro extends h2d.Object #end {
 			switch( a.t ) {
 			case AArray(t):
 				if (i != cmd.args.length - 1) {
-					log('Array ${a.name} should be last argument',errorColor);
+					log('Array ${a.name} should be last argument',ERROR_COLOR);
 					return;
 				}
 				var arr = [];
@@ -552,7 +600,7 @@ class Console #if !macro extends h2d.Object #end {
 						vargs.push(null);
 						continue;
 					}
-					log('Missing argument ${a.name}',errorColor);
+					log('Missing argument ${a.name}',ERROR_COLOR);
 					return;
 				}
 
@@ -570,50 +618,9 @@ class Console #if !macro extends h2d.Object #end {
 		try {
 			Reflect.callMethod(null, callb, vargs);
 		} catch( e : String ) {
-			log('ERROR $e', errorColor);
+			log('ERROR $e', ERROR_COLOR);
 		}
-	}
-
-	/**
-		Print to the console log.
-		@param text The text to show in the log message.
-		@param color Optional custom text color.
-	**/
-	public function log( text : String, ?color ) {
-		if( color == null ) color = tf.textColor;
-		logTxt.text = logTxt.text + '<font color="#${StringTools.hex(color&0xFFFFFF,6)}">${StringTools.htmlEscape(text)}</font><br/>';
-		logChanged = true;
-		logTxt.alpha = 1;
-		logTxt.visible = true;
-		lastLogTime = haxe.Timer.stamp();
-	}
-
-	override function sync(ctx:h2d.RenderContext) {
-		var scene = ctx.scene;
-		if( scene != null ) {
-			x = 0;
-			y = scene.height - height*scaleY;
-			width = scene.width;
-			tf.maxWidth = width;
-			bg.tile.scaleToSize(width, height);
-		}
-		var log = logTxt;
-		var h = log.textHeight;
-		if( logChanged && logDY != 0 ) logDY += h - logH;
-		logChanged = false;
-		logH = h;
-		if( log.visible ) {
-			log.y = bg.y - h + logDY;
-			var dt = haxe.Timer.stamp() - lastLogTime;
-			if( dt > HIDE_LOG_TIMEOUT && !bg.visible ) {
-				log.alpha -= ctx.elapsedTime * 4;
-				if( log.alpha <= 0 )
-					log.visible = false;
-			}
-		}
-		super.sync(ctx);
 	}
 
 	#end
-
 }
