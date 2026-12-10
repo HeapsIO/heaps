@@ -98,10 +98,9 @@ class Console #if !macro extends h2d.Object #end {
 	var logH : Float = 0;
 	var logChanged = false;
 
-	var width : Int;
 	var height : Int;
 
-	var bg : h2d.Bitmap;
+	var inputBar : h2d.Flow;
 	var tf : h2d.TextInput;
 	var hintTxt : h2d.Text;
 	var logTxt : h2d.HtmlText;
@@ -113,29 +112,30 @@ class Console #if !macro extends h2d.Object #end {
 	**/
 	public function new(font:h2d.Font, ?parent) {
 		super(parent);
+		history = [];
+		historyIndex = -1;
+
 		logTxt = new h2d.HtmlText(font, this);
-		height = Math.ceil(logTxt.font.lineHeight) + 2;
 		logTxt.x = 2;
 		logTxt.dropShadow = { dx : 0, dy : 1, color : 0, alpha : 0.5 };
 		logTxt.visible = false;
-		history = [];
-		historyIndex = -1;
-		bg = new h2d.Bitmap(h2d.Tile.fromColor(0,1,1,0.5), this);
-		bg.visible = false;
 
-		hintTxt = new h2d.Text(font, bg);
-		hintTxt.x = 2;
-		hintTxt.y = 1;
-		hintTxt.textColor = 0xFFFFFFFF;
+		inputBar = new h2d.Flow(this);
+		inputBar.layout = Stack;
+		inputBar.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.5);
+		inputBar.paddingHorizontal = 2;
+		inputBar.paddingVertical = 1;
+		inputBar.visible = false;
+
+		hintTxt = new h2d.Text(font, inputBar);
 		hintTxt.alpha = 0.5;
 
-		tf = new h2d.TextInput(font, bg);
+		tf = new h2d.TextInput(font, inputBar);
 		tf.onKeyDown = handleKey;
 		tf.onChange = handleCmdChange;
 		tf.onFocusLost = function(_) hide();
-		tf.x = 2;
-		tf.y = 1;
-		tf.textColor = 0xFFFFFFFF;
+		height = Math.ceil(inputBar.outerHeight);
+
 		resetCommands();
 	}
 
@@ -235,14 +235,14 @@ class Console #if !macro extends h2d.Object #end {
 		Checks if the Console is currently shown.
 	**/
 	public function isActive() {
-		return bg.visible;
+		return inputBar.visible;
 	}
 
 	/**
 		Hides the Console.
 	**/
 	public function hide() {
-		bg.visible = false;
+		inputBar.visible = false;
 		tf.text = "";
 		hintTxt.text = "";
 		tf.cursorIndex = -1;
@@ -252,7 +252,7 @@ class Console #if !macro extends h2d.Object #end {
 		Shows and focuses the Console.
 	**/
 	public function show() {
-		bg.visible = true;
+		inputBar.visible = true;
 		tf.focus();
 		tf.cursorIndex = tf.text.length;
 		historyIndex = -1;
@@ -275,11 +275,11 @@ class Console #if !macro extends h2d.Object #end {
 	override function sync(ctx:h2d.RenderContext) {
 		var scene = ctx.scene;
 		if( scene != null ) {
+			inputBar.minWidth = inputBar.maxWidth = scene.width;
+			tf.maxWidth = scene.width - inputBar.paddingLeft - inputBar.paddingRight;
+			height = Math.ceil(inputBar.outerHeight);
 			x = 0;
-			y = scene.height - height*scaleY;
-			width = scene.width;
-			tf.maxWidth = width;
-			bg.tile.scaleToSize(width, height);
+			y = scene.height - height * scaleY;
 		}
 		var log = logTxt;
 		var h = log.textHeight;
@@ -287,9 +287,9 @@ class Console #if !macro extends h2d.Object #end {
 		logChanged = false;
 		logH = h;
 		if( log.visible ) {
-			log.y = bg.y - h + logDY;
+			log.y = inputBar.y - h + logDY;
 			var dt = haxe.Timer.stamp() - lastLogTime;
-			if( dt > HIDE_LOG_TIMEOUT && !bg.visible ) {
+			if( dt > HIDE_LOG_TIMEOUT && !inputBar.visible ) {
 				log.alpha -= ctx.elapsedTime * 4;
 				if( log.alpha <= 0 )
 					log.visible = false;
@@ -318,7 +318,7 @@ class Console #if !macro extends h2d.Object #end {
 				e.propagate = false;
 			}
 		case ETextInput:
-			if( e.charCode == shortKeyChar && !bg.visible && getScene().getFocus() == null )
+			if( e.charCode == shortKeyChar && !inputBar.visible && getScene().getFocus() == null )
 				show();
 		default:
 		}
@@ -397,7 +397,7 @@ class Console #if !macro extends h2d.Object #end {
 	}
 
 	function handleKey( e : hxd.Event ) {
-		if( !bg.visible )
+		if( !inputBar.visible )
 			return;
 		switch( e.keyCode ) {
 		case Key.ENTER, Key.NUMPAD_ENTER:
@@ -413,7 +413,7 @@ class Console #if !macro extends h2d.Object #end {
 			}
 
 			handleCommand(cmd);
-			if( !logTxt.visible ) bg.visible = false;
+			if( !logTxt.visible ) inputBar.visible = false;
 			e.cancel = true;
 			return;
 		case Key.TAB:
