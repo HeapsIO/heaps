@@ -3554,7 +3554,7 @@ class DX12Driver extends h3d.impl.Driver {
 			var vbuf = h.buffer.vbuf;
 			if ( h.handle == -1 )
 				throw "Handle is invalid";
-			transition(vbuf, PIXEL_SHADER_RESOURCE);
+			transition(vbuf, ALL_SHADER_RESOURCE);
 		}
 	}
 
