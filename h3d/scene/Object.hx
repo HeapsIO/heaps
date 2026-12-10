@@ -721,6 +721,9 @@ class Object {
 	function draw( ctx : RenderContext ) {
 	}
 
+	function dispatch( ctx : RenderContext ) {
+	}
+
 	function set_follow(v) {
 		if( follow != v ) posChanged = true;
 		return follow = v;
