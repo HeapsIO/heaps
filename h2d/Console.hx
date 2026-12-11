@@ -97,7 +97,7 @@ class Console #if !macro extends h2d.Object #end {
 	**/
 	public var autoComplete : Bool = true;
 
-	var commands : Map<String, { help : String, args : Array<ConsoleArgDesc>, callb : Dynamic, isHidden : Bool }>;
+	var commands : Map<String, { help : String, args : Array<ConsoleArgDesc>, callb : Dynamic }>;
 	var aliases : Map<String, String>;
 	var history : Array<String>;
 	var historyIndex : Int;
@@ -186,11 +186,10 @@ class Console #if !macro extends h2d.Object #end {
 		@param name Command name.
 		@param help Optional command description text.
 		@param args An array of command arguments.
-		@param isHidden If set, the command can still be run, but it is not listed by the help, the hint and the suggestions.
 		@param callb The callback method taking the arguments listed in `args`.
 	**/
-	public function addCommand( name, ?help, args : Array<ConsoleArgDesc>, isHidden : Bool = false, callb : Dynamic ) {
-		commands.set(name, { help : help == null ? "" : help, args : args, callb : callb, isHidden : isHidden });
+	public function addCommand( name, ?help, args : Array<ConsoleArgDesc>, callb : Dynamic ) {
+		commands.set(name, { help : help == null ? "" : help, args:args, callb:callb } );
 	}
 
 	#end
@@ -240,7 +239,7 @@ class Console #if !macro extends h2d.Object #end {
 		default:
 			haxe.macro.Context.error(haxe.macro.TypeTools.toString(et.t)+" should be a function", callb.pos);
 		}
-		return macro $ethis.addCommand($name,null,$a{args},false,$callb);
+		return macro $ethis.addCommand($name,null,$a{args},$callb);
 	}
 
 	#if !macro
@@ -378,10 +377,7 @@ class Console #if !macro extends h2d.Object #end {
 	function showHelp( ?command : String ) {
 		var all;
 		if( command == null ) {
-			all = [];
-			for( name => c in commands )
-				if( !c.isHidden )
-					all.push(name);
+			all = [for( c in commands.keys() ) c];
 			all.sort(Reflect.compare);
 			all.remove("help");
 			all.push("help");
@@ -408,9 +404,8 @@ class Console #if !macro extends h2d.Object #end {
 		var lowCmd = cmd.toLowerCase();
 
 		var closestCommand = "";
-		for (command => c in commands) {
-			if (c.isHidden)
-				continue;
+		var commandNames = commands.keys();
+		for (command in commandNames) {
 			if (command.toLowerCase().indexOf(lowCmd) == 0) {
 				if (closestCommand == "" || closestCommand.length > command.length) {
 					closestCommand = command;
@@ -418,11 +413,8 @@ class Console #if !macro extends h2d.Object #end {
 			}
 		}
 
-		if( aliases.exists(cmd) ) {
-			var aliasCommand = commands.get(aliases.get(cmd));
-			if( aliasCommand == null || !aliasCommand.isHidden )
-				closestCommand = cmd;
-		}
+		if( aliases.exists(cmd) )
+			closestCommand = cmd;
 
 		if (hadShortKey && closestCommand != "")
 			closestCommand = String.fromCharCode(shortKeyChar) + closestCommand;
@@ -511,9 +503,7 @@ class Console #if !macro extends h2d.Object #end {
 		if( cmd == "" || cmd.indexOf(" ") >= 0 )
 			return [];
 		var matches = [];
-		for( command => c in commands ) {
-			if( c.isHidden )
-				continue;
+		for( command in commands.keys() ) {
 			var score = hxd.Search.fuzzyScore(command, cmd);
 			if( score >= 0 )
 				matches.push({ command : command, score : score });
