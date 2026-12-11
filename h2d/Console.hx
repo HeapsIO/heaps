@@ -78,6 +78,11 @@ class Console #if !macro extends h2d.Object #end {
 	public static var ERROR_COLOR = 0xC00000;
 
 	/**
+		The color of the characters matching the typed command in the suggestions panel.
+	**/
+	public static var MATCH_COLOR = 0xFFC000;
+
+	/**
 		The maximum number of commands listed in the suggestions panel.
 	**/
 	public static var MAX_SUGGESTIONS = 10;
@@ -481,28 +486,57 @@ class Console #if !macro extends h2d.Object #end {
 		refreshSuggestions();
 	}
 
-	function getSuggestions( cmd : String ) : Array<String> {
-		if( cmd.charCodeAt(0) == shortKeyChar )
-			cmd = cmd.substr(1);
-		if( cmd == "" || cmd.indexOf(" ") >= 0 )
-			return [];
-		var lowCmd = cmd.toLowerCase();
-		var suggestions = [];
-		for( command in commands.keys() )
-			if( StringTools.startsWith(command.toLowerCase(), lowCmd) )
-				suggestions.push(command);
-		suggestions.sort(Reflect.compare);
-		return suggestions.slice(0, MAX_SUGGESTIONS);
-	}
-
 	function refreshSuggestions() {
 		suggestionsFlow.removeChildren();
-		var suggestions = autoComplete ? getSuggestions(input.text) : [];
+		var cmd = input.text;
+		if( cmd.charCodeAt(0) == shortKeyChar )
+			cmd = cmd.substr(1);
+		var suggestions = autoComplete ? getSuggestions(cmd) : [];
 		suggestionsFlow.visible = suggestions.length > 0;
 		for( command in suggestions ) {
-			var text = new h2d.Text(input.font, suggestionsFlow);
-			text.text = ~/\s+/g.replace(getHelpStr(command), " ");
+			var text = new h2d.HtmlText(input.font, suggestionsFlow);
+			text.text = getSuggestionHtml(command, cmd);
 		}
+	}
+
+	function getSuggestions( cmd : String ) : Array<String> {
+		if( cmd == "" || cmd.indexOf(" ") >= 0 )
+			return [];
+		var matches = [];
+		for( command in commands.keys() ) {
+			var score = hxd.Search.fuzzyScore(command, cmd);
+			if( score >= 0 )
+				matches.push({ command : command, score : score });
+		}
+		matches.sort(function(a, b) {
+			if( a.score != b.score )
+				return b.score - a.score;
+			return Reflect.compare(a.command, b.command);
+		});
+		var suggestions = [];
+		for( match in matches.slice(0, MAX_SUGGESTIONS) )
+			suggestions.push(match.command);
+		return suggestions;
+	}
+
+	function getSuggestionHtml( command : String, cmd : String ) : String {
+		var helpStr = ~/\s+/g.replace(getHelpStr(command), " ");
+		var positions = hxd.Search.fuzzyMatch(command, cmd);
+		var color = StringTools.hex(MATCH_COLOR & 0xFFFFFF, 6);
+		var html = "";
+		var isInMatch = false;
+		for( i in 0...helpStr.length ) {
+			var isMatch = positions.indexOf(i - 1) >= 0;
+			if( isMatch && !isInMatch )
+				html += '<font color="#$color">';
+			else if( !isMatch && isInMatch )
+				html += "</font>";
+			isInMatch = isMatch;
+			html += StringTools.htmlEscape(helpStr.charAt(i));
+		}
+		if( isInMatch )
+			html += "</font>";
+		return html;
 	}
 
 	function handleCommand( command : String ) {
