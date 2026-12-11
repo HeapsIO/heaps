@@ -656,6 +656,14 @@ class GlslOut {
 			add("continue");
 		case TBreak:
 			add("break");
+		case TArray(e, index) if( e.t == TMat3x4 ):
+			decl(MAT34);
+			decl("vec4 _matarr( _mat3x4 m, int idx ) { return idx == 0 ? m.a : idx == 1 ? m.b : m.c; }");
+			add("_matarr(");
+			addValue(e, tabs);
+			add(",");
+			addValue(index, tabs);
+			add(")");
 		case TArray(e, index):
 			addValue(e, tabs);
 			add("[");
