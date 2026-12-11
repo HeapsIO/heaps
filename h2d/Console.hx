@@ -97,6 +97,11 @@ class Console #if !macro extends h2d.Object #end {
 	**/
 	public var autoComplete : Bool = true;
 
+	/**
+		Show the panel listing the commands matching the typed text.
+	**/
+	public var showSuggestions : Bool = true;
+
 	var commands : Map<String, { help : String, args : Array<ConsoleArgDesc>, callb : Dynamic }>;
 	var aliases : Map<String, String>;
 	var history : Array<String>;
@@ -491,7 +496,7 @@ class Console #if !macro extends h2d.Object #end {
 		var cmd = input.text;
 		if( cmd.charCodeAt(0) == shortKeyChar )
 			cmd = cmd.substr(1);
-		var suggestions = autoComplete ? getSuggestions(cmd) : [];
+		var suggestions = autoComplete && showSuggestions ? getSuggestions(cmd) : [];
 		suggestionsFlow.visible = suggestions.length > 0;
 		for( command in suggestions ) {
 			var text = new h2d.HtmlText(input.font, suggestionsFlow);
