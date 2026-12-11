@@ -79,6 +79,10 @@ class Allocator {
 	public function onContextLost() {
 	}
 
+	public function garbage( minIdleTime = 0. ) : Bool {
+		return false;
+	}
+
 	// CPU
 
 	public function allocFloats( count : Int ) : hxd.FloatBuffer {

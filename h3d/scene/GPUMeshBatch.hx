@@ -25,12 +25,12 @@ class GPUMeshBatch extends MeshBatch {
 
 	var gpuLodEnabled : Bool;
 	var gpuCullingEnabled : Bool;
-	var manualDispatch : Bool = false;
 
 	/**
 	* If set, clip all instanced behind this distance.
 	*/
 	public var maxDistance : Float = -1;
+	public var cullingPass : String = null;
 
 	public function new(primitive, ?material, ?parent) {
 		super(primitive, material, parent);
@@ -56,14 +56,6 @@ class GPUMeshBatch extends MeshBatch {
 	 */
 	public function enableGpuCulling() {
 		gpuCullingEnabled = true;
-	}
-
-
-	/**
-	 * Enable the user to decide when to call dispatch.
-	 */
-	public function enableManualDispatch() {
-		manualDispatch = true;
 	}
 
 	function getLodCount() return gpuLodEnabled ? getPrimitive().lodCount() : 1;
@@ -264,11 +256,16 @@ class GPUMeshBatch extends MeshBatch {
 		if ( instanceCount == 0 || (cullingCollider != null && !cullingCollider.inFrustum(ctx.camera.frustum)) )
 			return;
 		super.emit(ctx);
-		if ( !manualDispatch )
+		if ( cullingPass == null ) {
 			dispatch(ctx);
+			return;
+		}
+		if ( gpuCullingEnabled )
+			ctx.getCameraFrustumBuffer();
+		ctx.emitDispatch(this, cullingPass);
 	}
 
-	public function dispatch(ctx:RenderContext) {
+	override function dispatch(ctx:RenderContext) {
 		if ( commandBuffer != null ) {
 			var computeShader = computePass.getShader(h3d.shader.InstanceIndirect.InstanceIndirectBase);
 			if ( gpuCullingEnabled )

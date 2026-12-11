@@ -130,6 +130,18 @@ class UpscalingBackend {
 	public function release( unused : haxe.EnumFlags<UpscalingFeature> ) {
 	}
 
+	public function activateFrameGen( active : Bool ) {
+	}
+
+	public function beforeSwapChainRecreate() {
+	}
+
+	public function releaseSwapChain() {
+	}
+
+	public function createSwapChain() {
+	}
+
 	public function afterCreateQueue() {
 	}
 
@@ -246,7 +258,11 @@ class Upscaling {
 	var frameGen : UpscalingBackend;
 	var latency : UpscalingBackend;
 	var pendingRelease : Array<UpscalingBackend> = [];
+	var pendingFrameGen : UpscalingBackend;
+	var frameGenFrames = 1;
+	var restoreFrameGenMode : FrameGenMode = Off;
 	var resetHistory = false;
+	var resetFrameGen = false;
 	var lowLatencyMode : LowLatencyMode = Off;
 	var frameLimitUs = 0;
 	var presentCount = 0;
@@ -285,19 +301,47 @@ class Upscaling {
 	}
 
 	public function setUpscaler( provider : UpscalingProvider ) : Bool {
-		for( b in backends ) {
-			if( b.provider != provider || !b.supported.has(Upscaler) )
-				continue;
-			if( b != upscaler ) {
-				pendingRelease.remove(b);
-				if( upscaler != null && !pendingRelease.contains(upscaler) )
-					pendingRelease.push(upscaler);
-				upscaler = b;
-				resetHistory = true;
-			}
-			return true;
+		var b = findBackend(provider, Upscaler);
+		if( b == null )
+			return false;
+		if( b != upscaler ) {
+			pendingRelease.remove(b);
+			if( upscaler != null && !pendingRelease.contains(upscaler) )
+				pendingRelease.push(upscaler);
+			upscaler = b;
+			resetHistory = true;
 		}
-		return false;
+		return true;
+	}
+
+	public function getFrameGenProviders() : Array<UpscalingProvider> {
+		return [for( b in backends ) if( b.supported.has(FrameGen) ) b.provider];
+	}
+
+	public function getFrameGenProvider() : UpscalingProvider {
+		var b = pendingFrameGen != null ? pendingFrameGen : frameGen;
+		return b == null ? null : b.provider;
+	}
+
+	public function setFrameGenProvider( provider : UpscalingProvider ) : Bool {
+		var b = findBackend(provider, FrameGen);
+		if( b == null )
+			return false;
+		pendingFrameGen = b == frameGen ? null : b;
+		return true;
+	}
+
+	public function isSwapChainRecreatePending() : Bool {
+		return pendingFrameGen != null;
+	}
+
+	function findBackend( provider : UpscalingProvider, f : UpscalingFeature ) : UpscalingBackend {
+		if( provider == AUTO )
+			return getPreferred(f, AUTO);
+		for( b in backends )
+			if( b.provider == provider && b.supported.has(f) )
+				return b;
+		return null;
 	}
 
 	public function getRenderSize( mode : UpscalingMode, targetWidth : Int, targetHeight : Int ) : UpscalingSettings {
@@ -321,6 +365,8 @@ class Upscaling {
 	}
 
 	public function setFrameGenMode( mode : FrameGenMode, numFramesToGenerate = 1, releaseResources = false ) : Bool {
+		if( mode != Off )
+			frameGenFrames = numFramesToGenerate;
 		if( frameGen == null )
 			return false;
 		if( mode != Off && latency != null && lowLatencyMode == Off )
@@ -337,8 +383,13 @@ class Upscaling {
 	}
 
 	public function prepareFrameGen( inputs : UpscalingInputs, params : UpscalingParams ) {
-		if( frameGen != null )
-			frameGen.prepareFrameGen(inputs, params);
+		if( frameGen == null )
+			return;
+		if( resetFrameGen ) {
+			params.reset = true;
+			resetFrameGen = false;
+		}
+		frameGen.prepareFrameGen(inputs, params);
 	}
 
 	public function setFrameGenUIMode( mode : FrameGenUIMode ) {
@@ -490,6 +541,7 @@ class Upscaling {
 		frameGen = null;
 		latency = null;
 		pendingRelease = [];
+		pendingFrameGen = null;
 		for( b in backends ) {
 			b.wanted = getWanted(b);
 			b.supported = new haxe.EnumFlags();
@@ -503,15 +555,14 @@ class Upscaling {
 		frameGen = getPreferred(FrameGen);
 		latency = frameGen != null && frameGen.supported.has(LowLatency) ? frameGen : getPreferred(LowLatency);
 		for( b in backends ) {
-			var unused = new haxe.EnumFlags<UpscalingFeature>();
-			if( b != frameGen && b.supported.has(FrameGen) )
-				unused.set(FrameGen);
-			if( b != latency && b.supported.has(LowLatency) )
+			if( b.supported.has(FrameGen) )
+				b.activateFrameGen(b == frameGen);
+			if( b != latency && b.supported.has(LowLatency) ) {
+				var unused = new haxe.EnumFlags<UpscalingFeature>();
 				unused.set(LowLatency);
-			if( unused.toInt() == 0 )
-				continue;
-			b.release(unused);
-			b.supported = new haxe.EnumFlags(b.supported.toInt() & ~unused.toInt());
+				b.release(unused);
+				b.supported = new haxe.EnumFlags(b.supported.toInt() & ~unused.toInt());
+			}
 		}
 		refresh();
 	}
@@ -526,6 +577,45 @@ class Upscaling {
 		for( b in backends )
 			b.afterCreateSwapChain();
 		refresh();
+	}
+
+	public function beforeSwapChainRecreate() {
+		restoreFrameGenMode = getFrameGenMode();
+		if( frameGen != null && restoreFrameGenMode != Off )
+			frameGen.setFrameGenMode(Off, frameGenFrames, true);
+		disposeFrameGenTextures();
+		for( b in backends )
+			b.beforeSwapChainRecreate();
+	}
+
+	public function releaseSwapChain() {
+		var i = backends.length;
+		while( i-- > 0 )
+			backends[i].releaseSwapChain();
+	}
+
+	public function switchSwapChainProviders() {
+		var next = pendingFrameGen;
+		pendingFrameGen = null;
+		if( next == null || next == frameGen )
+			return;
+		if( frameGen != null )
+			frameGen.activateFrameGen(false);
+		frameGen = next;
+		frameGen.activateFrameGen(true);
+		resetFrameGen = true;
+	}
+
+	public function createSwapChain() {
+		for( b in backends )
+			b.createSwapChain();
+	}
+
+	public function afterSwapChainRecreate() {
+		refresh();
+		if( frameGen != null && restoreFrameGenMode != Off )
+			setFrameGenMode(restoreFrameGenMode, frameGenFrames);
+		restoreFrameGenMode = Off;
 	}
 
 	public function beginFrame() {
@@ -582,22 +672,32 @@ class Upscaling {
 		frameGen = null;
 		latency = null;
 		pendingRelease = [];
+		pendingFrameGen = null;
 	}
 
 	function getWanted( b : UpscalingBackend ) {
 		var f = new haxe.EnumFlags<UpscalingFeature>();
 		if( !ENABLED )
 			return f;
-		if( UPSCALER == AUTO || UPSCALER == b.provider )
-			f.set(Upscaler);
-		if( FRAME_GEN && (FRAME_GEN_PROVIDER == AUTO || FRAME_GEN_PROVIDER == b.provider) )
+		f.set(Upscaler);
+		if( FRAME_GEN )
 			f.set(FrameGen);
 		if( LOW_LATENCY )
 			f.set(LowLatency);
 		return f;
 	}
 
-	function getPreferred( f : UpscalingFeature ) {
+	function getPreferred( f : UpscalingFeature, ?preferred : UpscalingProvider ) {
+		if( preferred == null )
+			preferred = switch( f ) {
+				case Upscaler: UPSCALER;
+				case FrameGen: FRAME_GEN_PROVIDER;
+				case LowLatency: AUTO;
+			}
+		if( preferred != AUTO )
+			for( b in backends )
+				if( b.provider == preferred && b.supported.has(f) )
+					return b;
 		for( p in PRIORITY )
 			for( b in backends )
 				if( b.provider == p && b.supported.has(f) )
@@ -705,6 +805,7 @@ class DX12DlssBackend extends UpscalingBackend {
 	var slReady : Bool;
 	var dlssSupportResult = -1;
 	var dlssReady : Bool;
+	var framegenCapable : Bool;
 	var framegenReady : Bool;
 	var pclReady : Bool;
 	var reflexReady : Bool;
@@ -729,6 +830,7 @@ class DX12DlssBackend extends UpscalingBackend {
 	override function beforeCreateDevice() {
 		slReady = false;
 		dlssReady = false;
+		framegenCapable = false;
 		framegenReady = false;
 		pclReady = false;
 		reflexReady = false;
@@ -774,6 +876,7 @@ class DX12DlssBackend extends UpscalingBackend {
 		if( wanted.has(FrameGen) && !dlssgOk )
 			Dlss.setFeatureLoaded(DLSSFeature.FRAMEGEN, false);
 		dlssReady = dlssOk;
+		framegenCapable = dlssgOk;
 		framegenReady = dlssgOk;
 		if( reflexOk ) {
 			pclReady = Dlss.isFeatureSupported(adapter, DLSSFeature.PCL) == 0 && Dlss.pclInitStats() == 0;
@@ -793,6 +896,19 @@ class DX12DlssBackend extends UpscalingBackend {
 		}
 		if( unused.has(LowLatency) )
 			reflexReady = false;
+	}
+
+	override function activateFrameGen( active : Bool ) {
+		if( !slReady || !framegenCapable || active == framegenReady )
+			return;
+		if( !active && dlssgMode != Off )
+			setDlssgMode(Off, 1, true);
+		var res = Dlss.setFeatureLoaded(DLSSFeature.FRAMEGEN, active);
+		if( Upscaling.DEBUG || res != 0 )
+			trace('DLSS-G ${active ? "load" : "unload"} ($res)');
+		framegenReady = active && res == 0;
+		if( active && res != 0 )
+			supported.unset(FrameGen);
 	}
 
 	override function afterCreateQueue() {
@@ -856,6 +972,7 @@ class DX12DlssBackend extends UpscalingBackend {
 		Dlss.shutdown();
 		slReady = false;
 		dlssReady = false;
+		framegenCapable = false;
 		framegenReady = false;
 		pclReady = false;
 		reflexReady = false;
@@ -866,6 +983,7 @@ class DX12DlssBackend extends UpscalingBackend {
 	override function isAvailable( f : UpscalingFeature ) : Bool {
 		return switch( f ) {
 			case LowLatency: reflexReady && reflexState != null && reflexState.lowLatencyAvailable != 0;
+			case FrameGen: framegenReady;
 			default: supported.has(f);
 		}
 	}
@@ -1280,6 +1398,7 @@ class DX12FsrBackend extends UpscalingBackend {
 	var fgContextHeight = -1;
 	var fgContextFlags = -1;
 	var fgContextResult = 0;
+	var fgActive : Bool;
 	var fgMode : FrameGenMode = Off;
 	var fgPendingRelease : Bool;
 	var fgFrameId = 0;
@@ -1337,20 +1456,56 @@ class DX12FsrBackend extends UpscalingBackend {
 		}
 	}
 
+	override function activateFrameGen( active : Bool ) {
+		fgActive = active;
+	}
+
 	override function afterCreateQueue() {
-		if( !supported.has(FrameGen) )
+		createSwapChain();
+	}
+
+	override function createSwapChain() {
+		if( !fgActive || !supported.has(FrameGen) || proxy != null )
 			return;
 		var res = 0;
-		proxy = Fsr.createSwapChain(@:privateAccess driver.window.win, driver.nativeFactory, driver.nativeQueue, driver.window.width, driver.window.height, DX12Driver.BUFFER_COUNT, R8G8B8A8_UNORM, res);
+		var width = driver.currentWidth > 0 ? driver.currentWidth : driver.window.width;
+		var height = driver.currentHeight > 0 ? driver.currentHeight : driver.window.height;
+		proxy = Fsr.createSwapChain(@:privateAccess driver.window.win, driver.nativeFactory, driver.nativeQueue, width, height, DX12Driver.BUFFER_COUNT, R8G8B8A8_UNORM, res);
 		swapChainResult = res;
 		if( proxy == null ) {
 			trace('FSR frame generation swapchain unavailable ($res)');
 			supported.unset(FrameGen);
 			return;
 		}
+		fgMode = Off;
+		fgPendingRelease = false;
+		fgConfiguredFrame = -1;
+		fgPreparedFrame = -1;
+		fgConfigureResult = 0;
+		fgPrepareResult = 0;
 		driver.setSwapChain(proxy);
 		var version = Fsr.getEffectVersion(driver.nativeDevice, FsrEffect.FRAME_GENERATION);
 		fgName = version == null ? "FSR FG" : "FSR FG " + version;
+	}
+
+	override function beforeSwapChainRecreate() {
+		if( proxy != null )
+			destroyFgContext();
+	}
+
+	override function releaseSwapChain() {
+		if( proxy == null )
+			return;
+		destroyFgContext();
+		Fsr.waitForPresents();
+		Fsr.destroySwapChainContext();
+		var swapChain = driver.swapChain;
+		driver.setSwapChain(null);
+		Fsr.releaseSwapChain(swapChain);
+		proxy = null;
+		fgMode = Off;
+		fgPendingRelease = false;
+		uiRegistered = false;
 	}
 
 	override function beforePresent() {
@@ -1381,15 +1536,7 @@ class DX12FsrBackend extends UpscalingBackend {
 	override function dispose() {
 		if( proxy != null ) {
 			driver.waitGpu();
-			destroyFgContext();
-			Fsr.waitForPresents();
-			Fsr.destroySwapChainContext();
-			var swapChain = driver.swapChain;
-			driver.setSwapChain(null);
-			var refsLeft = Fsr.releaseSwapChain(swapChain);
-			if( Upscaling.DEBUG || refsLeft != 0 )
-				trace('FSR frame generation swapchain released ($refsLeft refs left)');
-			proxy = null;
+			releaseSwapChain();
 		}
 		destroyContext();
 		if( antiLag2Ready ) {
