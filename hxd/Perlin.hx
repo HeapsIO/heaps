@@ -20,6 +20,14 @@ class Perlin {
 		}
 	}
 
+	/**
+		The gradients are scaled by 2.12 so the noise spreads over most of [-1, 1],
+		which lets a few rare peaks go past it: clamp them when normalizing.
+	**/
+	inline function clampUnit( v : Float ) {
+		return v < -1 ? -1 : v > 1 ? 1 : v;
+	}
+
 	inline function scurve( a : Float ) {
 		var a2 = a * a;
 		return a2 * a * (6.0 * a2 - 15.0 * a + 10.0);
@@ -112,7 +120,7 @@ class Perlin {
 			y *= lacunarity;
 		}
 		if(normalize)
-			v /= sum;
+			v = clampUnit(v / sum);
 		return v;
 	}
 
@@ -127,7 +135,7 @@ class Perlin {
 			x *= lacunarity;
 		}
 		if(normalize)
-			v /= sum;
+			v = clampUnit(v / sum);
 		return v;
 	}
 
