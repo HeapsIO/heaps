@@ -161,7 +161,7 @@ class SpotLight extends Light {
 			if( useCookie ) {
 				var posLightSpace = vec4(transformedPosition, 1.0) * lightProj;
 				var posUV = screenToUv(posLightSpace.xy/posLightSpace.w);
-				if(posUV.x > 1 || posUV.x < 0 || posUV.y > 1 || posUV.y < 0)
+				if(posLightSpace.w <= 0 || posUV.x > 1 || posUV.x < 0 || posUV.y > 1 || posUV.y < 0)
 					discard;
 				var cookie = cookieTex.get(posUV).rgba;
 				pbrLightColor *= cookie.rgb * cookie.a;

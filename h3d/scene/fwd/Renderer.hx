@@ -80,6 +80,7 @@ class Renderer extends h3d.scene.Renderer {
 		renderPass(defaultPass, get("default") );
 		renderPass(defaultPass, get("alpha"), backToFront );
 		renderPass(defaultPass, get("additive") );
+		renderPass(defaultPass, get("overlay"), backToFront );
 	}
 
 }

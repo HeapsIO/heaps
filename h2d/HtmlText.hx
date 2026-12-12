@@ -133,6 +133,10 @@ class HtmlText extends Text {
 			m._43 = (dropShadow.color & 0xFF) / 255;
 			m._44 = dropShadow.alpha;
 			glyphs.drawWith(ctx, this);
+			for( e in elements ) {
+				var g = Std.downcast(e, TileGroup);
+				if( g != null && g.visible ) g.drawWith(ctx, this);
+			}
 			dropMatrix.enabled = false;
 			drawColorShadow(ctx, dropShadow.alpha * color.a);
 			absX = oldX;

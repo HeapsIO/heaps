@@ -110,6 +110,13 @@ private class Cache<T:h3d.Buffer> {
 		return tail != null ? tail.lastUse : Math.POSITIVE_INFINITY;
 	}
 
+	function oldestNonEmpty():Bucket<T> {
+		var b = tail;
+		while( b != null && b.isEmpty() )
+			b = b.prev;
+		return b;
+	}
+
 	function gc():Bool {
 		if( tail == null )
 			return false;
@@ -298,6 +305,21 @@ class CacheAllocator extends Allocator {
 			indexBuffers.gc();
 
 		lastGC = now;
+	}
+
+	override function garbage( minIdleTime = 0. ) {
+		var b = buffers.oldestNonEmpty();
+		var i = indexBuffers.oldestNonEmpty();
+		if( b == null && i == null )
+			return false;
+		var useBuffers = i == null || (b != null && b.lastUse <= i.lastUse);
+		if( haxe.Timer.stamp() - (useBuffers ? b.lastUse : i.lastUse) < minIdleTime )
+			return false;
+		if( useBuffers )
+			b.disposeAll();
+		else
+			i.disposeAll();
+		return true;
 	}
 
 	public function clear() {

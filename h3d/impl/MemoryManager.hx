@@ -88,7 +88,7 @@ class MemoryManager {
 		Might be called several times if we need to allocate a lot of memory
 	**/
 	public dynamic function garbage() {
-		if( !cleanTextures(false) ) cleanTextures(true);
+		if( !hxd.impl.Allocator.get().garbage() && !cleanTextures(false) ) cleanTextures(true);
 	}
 
 	public function getTriIndexes( vertices : Int ) {
@@ -214,7 +214,7 @@ class MemoryManager {
 				autoDisposeGpuFreeMB = -1;
 				return;
 			}
-			if( (stats.free/(1024*1024)) > autoDisposeGpuFreeMB || !cleanTextures(false) )
+			if( (stats.free/(1024*1024)) > autoDisposeGpuFreeMB || (!hxd.impl.Allocator.get().garbage(autoDisposeKeepTime) && !cleanTextures(false)) )
 				lastAutoDispose = hxd.Timer.frameCount; // wait a bit
 		}
 	}

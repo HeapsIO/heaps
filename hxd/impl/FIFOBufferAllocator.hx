@@ -40,15 +40,41 @@ private class Cache<T:h3d.Buffer> {
 
 	public function gc() {
 		var curFrame = hxd.Timer.frameCount;
-		while ( true ) {
-			var b = available.pop();
-			if ( b == null ) break;
+		while ( available.length > 0 ) {
+			var b = available[available.length - 1];
+			if ( allocator.curMemory <= allocator.maxMemSize && curFrame < b.lastFrame + maxKeepFrame ) break;
+			available.pop();
 			if ( onDispose != null ) onDispose(b);
 			allocator.curMemory -= b.getMemSize();
-			if ( allocator.curMemory > allocator.maxMemSize ) continue;
-			if ( curFrame < b.lastFrame + maxKeepFrame ) break;
 		}
-		return available.length != 0 || disposed.length != 0;
+		return !isEmpty();
+	}
+
+	public inline function isEmpty() {
+		return available.length == 0 && disposed.length == 0;
+	}
+
+	public function oldestFrame() {
+		var f = FIFOBufferAllocator.NO_FRAME;
+		for ( b in available ) if ( b.lastFrame < f ) f = b.lastFrame;
+		for ( b in disposed ) if ( b.lastFrame < f ) f = b.lastFrame;
+		return f;
+	}
+
+	public function disposeIdle( maxFrame : Int ) {
+		disposeIdleList(available, maxFrame);
+		disposeIdleList(disposed, maxFrame);
+	}
+
+	function disposeIdleList( list : Array<T>, maxFrame : Int ) {
+		var i = list.length;
+		while ( i-- > 0 ) {
+			var b = list[i];
+			if ( b.lastFrame > maxFrame ) continue;
+			list.splice(i, 1);
+			if ( onDispose != null ) onDispose(b);
+			allocator.curMemory -= b.getMemSize();
+		}
 	}
 }
 
@@ -59,6 +85,8 @@ typedef BufferConfig = {
 }
 
 class FIFOBufferAllocator extends Allocator {
+
+	static inline var NO_FRAME = 0x7FFFFFFF;
 
 	public var currentFrame = -1;
 	var buffers : Array<Cache<h3d.Buffer>> = [];
@@ -155,6 +183,7 @@ class FIFOBufferAllocator extends Allocator {
 	override function onContextLost() {
 		buffers = [];
 		indexBuffers = [];
+		curMemory = 0;
 	}
 
 	public function checkFrame() {
@@ -190,23 +219,42 @@ class FIFOBufferAllocator extends Allocator {
 		lastGC = now;
 	}
 
+	override function garbage( minIdleTime = 0. ) {
+		var maxFrame = hxd.Timer.frameCount - Math.ceil(minIdleTime * hxd.Timer.fps());
+		var b = oldestCache(buffers);
+		var i = oldestCache(indexBuffers);
+		var bFrame = b == null ? NO_FRAME : b.oldestFrame();
+		var iFrame = i == null ? NO_FRAME : i.oldestFrame();
+		if ( bFrame <= iFrame ) {
+			if ( bFrame > maxFrame ) return false;
+			b.disposeIdle(maxFrame);
+			if ( b.isEmpty() ) buffers.remove(b);
+		} else {
+			if ( iFrame > maxFrame ) return false;
+			i.disposeIdle(maxFrame);
+			if ( i.isEmpty() ) indexBuffers.remove(i);
+		}
+		return true;
+	}
+
+	function oldestCache<T:h3d.Buffer>( caches : Array<Cache<T>> ) : Cache<T> {
+		var best : Cache<T> = null;
+		var bestFrame = NO_FRAME;
+		for ( c in caches ) {
+			var f = c.oldestFrame();
+			if ( f < bestFrame ) {
+				best = c;
+				bestFrame = f;
+			}
+		}
+		return best;
+	}
+
 	public function clear() {
-		for ( c in buffers ) {
-			for ( b in c.available ) {
-				b.dispose();
-			}
-			for ( b in c.disposed ) {
-				b.dispose();
-			}
-		}
-		for ( c in indexBuffers ) {
-			for ( b in c.available ) {
-				b.dispose();
-			}
-			for ( b in c.disposed ) {
-				b.dispose();
-			}
-		}
+		for ( c in buffers )
+			c.disposeIdle(NO_FRAME);
+		for ( c in indexBuffers )
+			c.disposeIdle(NO_FRAME);
 		buffers = [];
 		indexBuffers = [];
 	}

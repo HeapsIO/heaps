@@ -15,10 +15,12 @@ class Froxels {
 	public var sizeZ = 64;
 	public var sizeX(default, null) = 160;
 	public var sizeY(default, null) = 90;
-	public var lightingVolume(default, null) : h3d.mat.Texture3D;
-	public var historyVolume(default, null) : h3d.mat.Texture3D;
-	public var integratedVolume(default, null) : h3d.mat.Texture3D;
+	public var lightingVolume(get, never) : h3d.mat.Texture3D;
+	public var historyVolume(get, never) : h3d.mat.Texture3D;
+	public var integratedVolume(get, never) : h3d.mat.Texture3D;
 
+	var volumes : Array<h3d.mat.Texture3D>;
+	var current = 0;
 	var size = new h3d.Vector(160, 90, 64);
 	var jitter = new h3d.Vector(0.5, 0.5, 0.5);
 	var historyOffset = new h3d.Vector();
@@ -83,13 +85,10 @@ class Froxels {
 			historyOffset.set(0, 0, 0);
 		prevScenePos.load(scenePos);
 
-		if( lightingVolume == null )
+		if( volumes == null )
 			allocVolumes();
-		else {
-			var tmp = historyVolume;
-			historyVolume = lightingVolume;
-			lightingVolume = tmp;
-		}
+		else
+			current = 1 - current;
 
 		if( temporal ) {
 			jitterIndex = (jitterIndex % 16) + 1;
@@ -110,12 +109,25 @@ class Froxels {
 	}
 
 	function allocVolumes() {
-		lightingVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-		lightingVolume.setName("froxelLighting0");
-		historyVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-		historyVolume.setName("froxelLighting1");
-		integratedVolume = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
-		integratedVolume.setName("froxelIntegrated");
+		volumes = [];
+		for( i in 0...2 ) {
+			var t = new h3d.mat.Texture3D(sizeX, sizeY, sizeZ, [Writable], RGBA16F);
+			t.setName("froxelVolume" + i);
+			volumes.push(t);
+		}
+		current = 0;
+	}
+
+	function get_lightingVolume() {
+		return volumes == null ? null : volumes[current];
+	}
+
+	function get_historyVolume() {
+		return volumes == null ? null : volumes[1 - current];
+	}
+
+	function get_integratedVolume() {
+		return volumes == null ? null : volumes[1 - current];
 	}
 
 	function dispatchStore( r : Renderer, medium : hxsl.Shader ) {
@@ -198,13 +210,10 @@ class Froxels {
 	}
 
 	function disposeVolumes() {
-		if( lightingVolume != null ) {
-			lightingVolume.dispose();
-			lightingVolume = null;
-			historyVolume.dispose();
-			historyVolume = null;
-			integratedVolume.dispose();
-			integratedVolume = null;
+		if( volumes != null ) {
+			for( t in volumes )
+				t.dispose();
+			volumes = null;
 		}
 	}
 
