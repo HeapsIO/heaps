@@ -150,6 +150,14 @@ class SceneEvents {
 			fillOver = true;
 		case EPush: cancelFocus = true; checkPush = true;
 		case ERelease: checkPush = true;
+		case EFocus, EFocusLost:
+			// The window's own focus, as hxd.Window sends it: it has no position (it is at 0,0), so
+			// handing it to the Interactive under that point told whatever happened to be there it
+			// had gained or lost the focus. An h2d.TextInput there started text input and asked for
+			// the soft keyboard (on Android the keyboard came up as the app started). An
+			// Interactive's own focus is sent to it by focus() and blur(), not through here.
+			dispatchListeners(event);
+			return;
 		case EKeyUp, EKeyDown, ETextInput, ETextComposition, EWheel:
 			if( currentFocus != null ) {
 				event.relX = event.relY = 0;
