@@ -623,6 +623,15 @@ class Window {
 			#end
 			eh = new Event(ERelease, e.mouseX, e.mouseY);
 			eh.touchId = e.fingerId;
+		case TouchCancel if (hxd.System.getValue(IsTouch)):
+			// The system took the touch for a gesture of its own: the press ends
+			// on nothing, as the browser window's mouse leaving the page does.
+			#if hlsdl
+				e.mouseX = Std.int(windowWidth * e.mouseX / TOUCH_SCALE);
+				e.mouseY = Std.int(windowHeight * e.mouseY / TOUCH_SCALE);
+			#end
+			eh = new Event(EReleaseOutside, e.mouseX, e.mouseY);
+			eh.touchId = e.fingerId;
 
 		#elseif hldx
 		case KeyDown:
