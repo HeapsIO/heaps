@@ -39,6 +39,8 @@ class FileConverter {
 	// Date implementation has a second resolution on some platforms.
 	public static final FILE_TIME_PRECISION = 1000;
 	public static var CACHE_SAVE_MAX_PENDING = 50;
+	/** Cache save delay in seconds. If > 0, call flushCache() before exit. **/
+	public static var CACHE_SAVE_DELAY = 0.;
 
 	public var configuration(default,null) : String;
 
@@ -74,6 +76,14 @@ class FileConverter {
 	public static function addConfig(conf:Dynamic) {
 		extraConfigs.push(conf);
 		return conf;
+	}
+
+	static function sha1( bytes : haxe.io.Bytes ) : String {
+		#if nodejs
+		return js.node.Crypto.createHash("sha1").update(js.node.Buffer.hxFromBytes(bytes)).digest("hex");
+		#else
+		return haxe.crypto.Sha1.make(bytes).toHex();
+		#end
 	}
 
 	public function new(baseDir,configuration) {
@@ -291,7 +301,7 @@ class FileConverter {
 		if( cmd.paramsStr != null ) {
 			var paramsStr = cmd.paramsStr;
 			if( paramsStr.length > 40 )
-				paramsStr = haxe.crypto.Sha1.make(haxe.io.Bytes.ofString(paramsStr)).toHex();
+				paramsStr = sha1(haxe.io.Bytes.ofString(paramsStr));
 			outFile += "." + paramsStr;
 		}
 		var conv = null;
@@ -366,7 +376,7 @@ class FileConverter {
 				syncCache(true);
 			} else if( !cacheSaveScheduled ) {
 				cacheSaveScheduled = true;
-				haxe.Timer.delay(() -> syncCache(true), 0);
+				haxe.Timer.delay(() -> syncCache(true), Std.int(CACHE_SAVE_DELAY * 1000));
 			}
 			#end
 		}
@@ -398,7 +408,7 @@ class FileConverter {
 			if( sameTimeAndSize )
 				match.hash; // not changed (time stamp)
 			else
-				haxe.crypto.Sha1.make(conv.srcBytes).toHex();
+				sha1(conv.srcBytes);
 		};
 		conv.hash = hash;
 		var localContext : Dynamic = null;
@@ -410,7 +420,7 @@ class FileConverter {
 			throw err;
 		}
 		conv.localParams = localParams;
-		var localParamsHash = localParams == null ? null : haxe.crypto.Sha1.make(haxe.io.Bytes.ofString(formatValue(localParams))).toHex();
+		var localParamsHash = localParams == null ? null : sha1(haxe.io.Bytes.ofString(formatValue(localParams)));
 		localContext = conv.getLocalContext();
 		var localContextJson = localContext == null ? null : haxe.Json.stringify(localContext);
 		if( alreadyGen && match.hash == hash && match.localParamsHash == localParamsHash ) {
@@ -429,7 +439,11 @@ class FileConverter {
 		onConvert(conv);
 		try executeConvert(conv) catch( err : haxe.Exception ) {
 			conv.cleanup();
+			#if hl
+			hl.Api.rethrow(err);
+			#else
 			throw err;
+			#end
 		}
 		conv.cleanup();
 
@@ -455,6 +469,11 @@ class FileConverter {
 		}
 		if( prev ) hxd.System.timeoutTick();
 		hxd.System.allowTimeout = prev;
+	}
+
+	public function flushCache() {
+		if( cacheChanges.length > 0 )
+			syncCache(true);
 	}
 
 	function syncCache( saveToFile : Bool ) {

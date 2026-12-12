@@ -153,14 +153,14 @@ class Flatten {
 		case TArray( { e : TVar(v), p : vp }, eindex):
 			var a = varMap.get(v);
 			if( a == null || (!v.type.match(TBuffer(_)) && eindex.e.match(TConst(CInt(_)))) )
-				e.map(mapExprFun);
+				e.mapOpt(mapExprFun);
 			else {
 				switch( v.type ) {
 				case TArray(t, _) if( t.isTexture() ):
 					eindex = toInt(mapExpr(eindex));
 					access(a, t, vp, AOffset(a,1,eindex));
 				case TBuffer(TInt|TFloat,_), TVec(_, VFloat|VInt):
-					e.map(mapExprFun);
+					e.mapOpt(mapExprFun);
 				case TArray(t, _), TBuffer(t, _):
 					var stride = varSize4Bytes(t, a.t);
 					if( stride == 0 || (v.type.match(TArray(_)) && stride & 3 != 0) ) throw new Error("Dynamic access to an Array which size is not 4 components-aligned is not allowed", e.p);
@@ -243,9 +243,9 @@ class Flatten {
 			}
 		case TCall({ e : TGlobal(ResolveSampler|ResolveBuffer) }, _):
 			hasBindless = true;
-			e.map(mapExprFun);
+			e.mapOpt(mapExprFun);
 		default:
-			e.map(mapExprFun);
+			e.mapOpt(mapExprFun);
 		};
 		return optimize(e);
 	}
@@ -365,6 +365,8 @@ class Flatten {
 				rem++;
 			}
 			if( size == 4 ) {
+				// mapOpt can share the array with the source expression
+				args = args.copy();
 				for( i in 0...rem )
 					args.pop();
 				var emat = switch( e.e ) { case TCall(e, _): e; default: throw "assert"; };

@@ -172,10 +172,6 @@ class RenderGraphDriver extends Driver {
 		d.disposeTexture(t);
 	}
 
-	override function disposeDepthBuffer(t : h3d.mat.Texture ) {
-		d.disposeDepthBuffer(t);
-	}
-
 	override function disposeBuffer( b : h3d.Buffer ) {
 		d.disposeBuffer(b);
 	}
@@ -222,6 +218,10 @@ class RenderGraphDriver extends Driver {
 
 	override function copyTexture(from, to) {
 		return d.copyTexture(from, to);
+	}
+
+	override function copyBuffer(from, to, fromVertex = 0, toVertex = 0, vertexCount = -1) {
+		return d.copyBuffer(from, to, fromVertex, toVertex, vertexCount);
 	}
 
 	override function setResidentMip(t, mip) {

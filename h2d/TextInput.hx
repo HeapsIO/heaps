@@ -57,6 +57,11 @@ class TextInput extends Text {
 	public var insertTabs : Null<String>;
 
 	/**
+		If set, the user cannot type or paste text beyond this number of characters (unicode code points).
+	**/
+	public var maxLength : Null<Int>;
+
+	/**
 		When disabled, showSoftwareKeyboard will not be called.
 	**/
 	public var useSoftwareKeyboard : Bool = true;
@@ -92,6 +97,7 @@ class TextInput extends Text {
 	var lastClick = 0.;
 	var maxHistorySize = 100;
 	var splitLines : Array<String>;
+	var splitSource : String;
 	var splitTextSize : Int;
 	var compositionPos = 0;
 	var compositionTile : h2d.Tile;
@@ -435,6 +441,17 @@ class TextInput extends Text {
 	}
 
 	function inputText( t : String ) {
+		if( maxLength != null ) {
+			var room = maxLength - (text : UnicodeString).length;
+			if( selectionRange != null ) {
+				var start = getTextPos(selectionRange.start);
+				room += (text.substr(start, getTextPos(selectionRange.start + selectionRange.length) - start) : UnicodeString).length;
+			}
+			if( (t : UnicodeString).length > room ) {
+				if( room <= 0 && selectionRange == null ) return;
+				t = room <= 0 ? "" : (t : UnicodeString).substr(0, room);
+			}
+		}
 		beforeChange();
 		if( selectionRange != null )
 			cutSelection();
@@ -627,9 +644,14 @@ class TextInput extends Text {
 	}
 
 	function getSplitLines() {
-		if( splitLines != null && !(needsRebuild || textChanged) )
+		// Kept for the text they were split from, not while `textChanged` is clear: Text leaves
+		// that set for good when a text is set to what is already laid out (a new field's "",
+		// or a text changed and changed back), and `sync` asks for the lines on every frame.
+		var shown = displayText();
+		if( splitLines != null && !needsRebuild && shown == splitSource )
 			return splitLines;
-		var lines = displayText().split('\n');
+		splitSource = shown;
+		var lines = shown.split('\n');
 		splitLines = [];
 		splitTextSize = 0;
 		for(l in lines) {

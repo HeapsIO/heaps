@@ -9,7 +9,7 @@ class LightBuffer {
 	var useBindless : Bool;
 	var useDynamicSamplerIndex : Bool;
 	public var shadowHandles : Array<h3d.mat.TextureHandle> = [];
-	public var tightShadowSamplers = #if js true #else false #end;
+	public var tightShadowSamplers = #if (js && !dx12) true #else false #end;
 
 	var MAX_DIR_SHADOW = 1;
 	var MAX_SPOT_SHADOW = 2;
@@ -33,7 +33,7 @@ class LightBuffer {
 	// Keep in sync with h3d.shader.pbr.DefaultForward
 	final DIR_LIGHT_STRIDE     = 2;
 	final POINT_LIGHT_STRIDE   = 2;
-	final SPOT_LIGHT_STRIDE    = 3;
+	final SPOT_LIGHT_STRIDE    = 4;
 	final CAPSULE_LIGHT_STRIDE = 3;
 	final RECT_LIGHT_STRIDE    = 6;
 
@@ -78,7 +78,7 @@ class LightBuffer {
 		defaultForwardShader.lightInfos = new h3d.Buffer(BUFFER_MAX_SIZE, hxd.BufferFormat.make([{ name : "uniformData", type : DVec4 }]), [UniformBuffer, Dynamic]);
 	}
 
-	public function setBuffers( s : h3d.shader.pbr.DefaultForward ) {
+	public function setBuffers( s : h3d.shader.pbr.DefaultForward.DefaultForwardBase ) {
 		s.cameraPosition = defaultForwardShader.cameraPosition;
 		s.emissivePower = defaultForwardShader.emissivePower;
 		s.lightInfos = defaultForwardShader.lightInfos;
@@ -178,7 +178,7 @@ class LightBuffer {
 		return d1 == d2 ? 0 : (d1 > d2 ? 1 : -1);
 	}
 
-	var tmpLights = [];
+	var tmpLights:Array<Light> = [];
 
 	public function sortLights ( ctx : h3d.scene.RenderContext ) : Array<Light> @:privateAccess {
 		var l = Std.downcast(ctx.lights, Light);
@@ -379,6 +379,7 @@ class LightBuffer {
 			var pbr = @:privateAccess pl.pbr;
 			fillColor(i, pl.color, pl.getIntensity());
 			lightInfos[i+2] = pbr.pointSize;
+			lightInfos[i+3] = pbr.inverseSquareFalloff ? 1 : 0;
 			fillVector(lightInfos, pbr.lightPos, i+4);
 			lightInfos[i+7] = pbr.invLightRange4;
 		}
@@ -406,6 +407,7 @@ class LightBuffer {
 			lightInfos[i+7] = pbr.invLightRange4;
 			fillVector(lightInfos, pbr.spotDir, i+8);
 			lightInfos[i+11] = pbr.range;
+			lightInfos[i+12] = pbr.inverseSquareFalloff ? 1 : 0;
 		}
 
 		for (li in 0...spotLightsShadow.length) {
@@ -435,6 +437,7 @@ class LightBuffer {
 			fillVector(lightInfos, pbr.lightPos, i+4);
 			lightInfos[i+7] = pbr.invRange4;
 			fillVector(lightInfos, pbr.left, i+8);
+			lightInfos[i+11] = pbr.inverseSquareFalloff ? 1 : 0;
 		}
 
 		for (li in 0...capsuleLightsShadow.length) {
@@ -466,6 +469,7 @@ class LightBuffer {
 			lightInfos[i+19] = pbr.horizontalFallOff;
 			lightInfos[i+20] = pbr.verticalAngle;
 			lightInfos[i+21] = pbr.verticalFallOff;
+			lightInfos[i+22] = pbr.inverseSquareFalloff ? 1 : 0;
 		}
 
 		for (li in 0...rectLightsShadow.length) {

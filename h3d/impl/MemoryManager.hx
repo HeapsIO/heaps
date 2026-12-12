@@ -88,7 +88,7 @@ class MemoryManager {
 		Might be called several times if we need to allocate a lot of memory
 	**/
 	public dynamic function garbage() {
-		if( !cleanTextures(false) ) cleanTextures(true);
+		if( !hxd.impl.Allocator.get().garbage() && !cleanTextures(false) ) cleanTextures(true);
 	}
 
 	public function getTriIndexes( vertices : Int ) {
@@ -112,7 +112,7 @@ class MemoryManager {
 		var nquads = ((vertices + 3) >> 2) * 6;
 		if( nquads <= SIZE )
 			return quadIndexes16;
-		if( quadIndexes32 == null || quadIndexes32.count < vertices ) {
+		if( quadIndexes32 == null || quadIndexes32.count < nquads ) {
 			var sz = 1 << 17;
 			while( sz < nquads ) sz <<= 1;
 			var bytes = haxe.io.Bytes.alloc(sz << 2);
@@ -147,31 +147,35 @@ class MemoryManager {
 			if( driver.isDisposed() ) return;
 			tryFreeMemory();
 		}
-		bufferMemory += mem;
+		bufferMemory += driver.getBufferMemSize(b);
 		buffers.push(b);
 	}
 
 	function freeBuffer( b : Buffer ) {
 		if( b.vbuf == null ) return;
-		driver.disposeBuffer(b);
-		b.vbuf = null;
 		// in case it was allocated with a previous memory manager
 		if( buffers.remove(b) )
-			bufferMemory -= b.getMemSize();
+			bufferMemory -= driver.getBufferMemSize(b);
+		driver.disposeBuffer(b);
+		b.vbuf = null;
+	}
+
+	@:allow(h3d.impl.InstanceBuffer)
+	function allocInstanceBuffer( b : InstanceBuffer, bytes : haxe.io.Bytes ) {
+		driver.allocInstanceBuffer(b, bytes);
+		bufferMemory += driver.getInstanceBufferMemSize(b);
+	}
+
+	@:allow(h3d.impl.InstanceBuffer)
+	function freeInstanceBuffer( b : InstanceBuffer ) {
+		bufferMemory -= driver.getInstanceBufferMemSize(b);
+		driver.disposeInstanceBuffer(b);
 	}
 
 	// ------------------------------------- TEXTURES ------------------------------------------
 
 	function memSize( t : h3d.mat.Texture ) {
-		if( t.isPlaceholder )
-			return 4; // 1x1 pixel
-		var size = 0;
-		for( i in t.residentMip...t.mipLevels ) {
-			var w = t.width >> i; if( w == 0 ) w = 1;
-			var h = t.height >> i; if( h == 0 ) h = 1;
-			size += hxd.Pixels.calcDataSize(w,h,t.format);
-		}
-		return size * t.layerCount;
+		return driver.getTextureMemSize(t);
 	}
 
 	@:allow(h3d.mat.Texture.setResidentMip)
@@ -210,7 +214,7 @@ class MemoryManager {
 				autoDisposeGpuFreeMB = -1;
 				return;
 			}
-			if( (stats.free/(1024*1024)) > autoDisposeGpuFreeMB || !cleanTextures(false) )
+			if( (stats.free/(1024*1024)) > autoDisposeGpuFreeMB || (!hxd.impl.Allocator.get().garbage(autoDisposeKeepTime) && !cleanTextures(false)) )
 				lastAutoDispose = hxd.Timer.frameCount; // wait a bit
 		}
 	}
@@ -235,8 +239,8 @@ class MemoryManager {
 	@:allow(h3d.mat.Texture.dispose)
 	function deleteTexture( t : h3d.mat.Texture ) {
 		if( !textures.remove(t) ) return;
-		driver.disposeTexture(t);
 		texMemory -= memSize(t);
+		driver.disposeTexture(t);
 	}
 
 	@:allow(h3d.mat.Texture.alloc)

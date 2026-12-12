@@ -60,9 +60,9 @@ class Perlin {
 	}
 
 	public function gradient3D( seed : Int, x : Float, y : Float, z : Float ) {
-		var ix = Std.int(x), xs = scurve(x - ix);
-		var iy = Std.int(y), ys = scurve(y - iy);
-		var iz = Std.int(z), zs = scurve(z - iz);
+		var ix = Math.floor(x), xs = scurve(x - ix);
+		var iy = Math.floor(y), ys = scurve(y - iy);
+		var iz = Math.floor(z), zs = scurve(z - iz);
 
 		var ga = gradient3DAt(x, y, z, ix, iy, iz, seed);
 		var gb = gradient3DAt(x, y, z, ix + 1, iy, iz, seed);
@@ -80,7 +80,7 @@ class Perlin {
 	}
 
 	public function gradient1D( seed : Int, x : Float ) {
-		var ix = Std.int(x), xs = scurve(x - ix);
+		var ix = Math.floor(x), xs = scurve(x - ix);
 		var ga = gradient1DAt(x, ix, seed);
 		var gb = gradient1DAt(x, ix + 1, seed);
 		return linear(ga, gb, xs);
@@ -91,8 +91,8 @@ class Perlin {
 	}
 
 	public inline function inlineGradient( seed : Int, x : Float, y : Float ) {
-		var ix = Std.int(x), xs = scurve(x - ix);
-		var iy = Std.int(y), ys = scurve(y - iy);
+		var ix = Math.floor(x), xs = scurve(x - ix);
+		var iy = Math.floor(y), ys = scurve(y - iy);
 		var ga = gradientAt(x, y, ix, iy, seed);
 		var gb = gradientAt(x, y, ix + 1, iy, seed);
 		var gc = gradientAt(x, y, ix, iy + 1, seed);

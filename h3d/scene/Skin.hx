@@ -244,6 +244,9 @@ class Skin extends MultiMaterial {
 	var prevSplitBuffers : Array<h3d.Buffer>;
 
 	var forceJointsUpdateOnFrame : Int = -1;
+	var sceneX = 0.;
+	var sceneY = 0.;
+	var sceneZ = 0.;
 	var buffersDirty = true;
 	var jointsFrame : Int = -1;
 	var jointsUpdated : Bool;
@@ -251,6 +254,7 @@ class Skin extends MultiMaterial {
 	var jointsGraphics : Graphics;
 
 	public var showJoints : Bool;
+	public var highlightedJoints : Array<h3d.anim.Skin.Joint>;
 	public var enableRetargeting : Bool = true;
 	public var prevEnableRetargeting : Bool = true;
 
@@ -270,6 +274,10 @@ class Skin extends MultiMaterial {
 	override function onRemove() {
 		super.onRemove();
 		disposeBuffers();
+		if( jointsGraphics != null ) {
+			jointsGraphics.remove();
+			jointsGraphics = null;
+		}
 	}
 
 	override function addBoundsRec( b : h3d.col.Bounds, relativeTo : h3d.Matrix ) {
@@ -455,7 +463,7 @@ class Skin extends MultiMaterial {
 
 	function updateShader() {
 		inline function alloc(count: Int) {
-			#if !hldx
+			#if !(hldx || dx12)
 			// GL doesn't support passing smaller buffers than declared
 			count = Std.int(skinShader.BUFFER_SIZE / 3);  // Mat3x4 passed as Vec3
 			#end
@@ -468,7 +476,7 @@ class Skin extends MultiMaterial {
 			if( skinData.splitJoints != null ) {
 				if(splitBuffers == null)
 					splitBuffers = [for( a in skinData.splitJoints ) alloc(a.joints.length)];
-				if(hasVelocity) {
+				else if(hasVelocity) {
 					if(prevSplitBuffers == null)
 						prevSplitBuffers = [for( a in skinData.splitJoints ) alloc(a.joints.length)];
 					var tmp = prevSplitBuffers;
@@ -478,7 +486,7 @@ class Skin extends MultiMaterial {
 			} else {
 				if(jointsBuffer == null)
 					jointsBuffer = alloc(skinData.boundJoints.length);
-				if(hasVelocity) {
+				else if(hasVelocity) {
 					if(prevJointsBuffer == null)
 						prevJointsBuffer = alloc(skinData.boundJoints.length);
 					var tmp = prevJointsBuffer;
@@ -506,7 +514,7 @@ class Skin extends MultiMaterial {
 
 		if( splitPalette == null ) {
 			skinShader.bonesMatrixes = jointsBuffer;
-			skinShader.prevBonesMatrixes = hasVelocity && buffersDirty ? prevJointsBuffer : jointsBuffer;
+			skinShader.prevBonesMatrixes = hasVelocity && buffersDirty && prevJointsBuffer != null ? prevJointsBuffer : jointsBuffer;
 		}
 		else {
 			// shader buffers set in draw() because dynamicParameters
@@ -542,6 +550,22 @@ class Skin extends MultiMaterial {
 			}
 		}
 
+		// dynamic joints are simulated in absolute space : follow the scene when it is moved (eg world rebasing)
+		var scene = getScene();
+		if( scene != null && (scene.x != sceneX || scene.y != sceneY || scene.z != sceneZ) ) {
+			for( jd in jointsData ) {
+				var d = Std.downcast(jd, DynamicJointData);
+				if( d != null && d.curTargetWorld != null ) {
+					d.curTargetWorld._41 += scene.x - sceneX;
+					d.curTargetWorld._42 += scene.y - sceneY;
+					d.curTargetWorld._43 += scene.z - sceneZ;
+				}
+			}
+			sceneX = scene.x;
+			sceneY = scene.y;
+			sceneZ = scene.z;
+		}
+
 		for (j in skinData.allJoints)
 			jointsData[j.index].sync(this, j, syncDyn);
 
@@ -574,7 +598,7 @@ class Skin extends MultiMaterial {
 			if( jointsGraphics == null ) {
 				jointsGraphics = new Graphics(topParent);
 				jointsGraphics.material.mainPass.depth(false, Always);
-				jointsGraphics.material.mainPass.setPassName("alpha");
+				jointsGraphics.material.mainPass.setPassName("overlay");
 			}
 
 			jointsGraphics.follow = topParent;
@@ -582,16 +606,26 @@ class Skin extends MultiMaterial {
 			var g = jointsGraphics;
 			g.clear();
 			for( j in skinData.allJoints ) {
-				var m = jointsData[j.index].currentAbsPos;
-				var mp = j.parent == null ? absPos : jointsData[j.parent.index].currentAbsPos;
-				g.lineStyle(1, j.parent == null ? 0xFF0000FF : 0xFFFFFF00);
-				g.moveTo(mp._41, mp._42, mp._43);
-				g.lineTo(m._41, m._42, m._43);
+				if( highlightedJoints != null && highlightedJoints.contains(j) )
+					continue;
+				drawJoint(g, j, 2, j.parent == null ? 0xFF0000FF : 0xFFFFFF00);
+			}
+			if( highlightedJoints != null ) {
+				for( j in highlightedJoints )
+					drawJoint(g, j, 5, 0xFF00FF);
 			}
 		} else if( jointsGraphics != null ) {
 			jointsGraphics.remove();
 			jointsGraphics = null;
 		}
+	}
+
+	function drawJoint( g : Graphics, j : h3d.anim.Skin.Joint, size : Float, color : Int ) {
+		var m = jointsData[j.index].currentAbsPos;
+		var mp = j.parent == null ? absPos : jointsData[j.parent.index].currentAbsPos;
+		g.lineStyle(size, color);
+		g.moveTo(mp._41, mp._42, mp._43);
+		g.lineTo(m._41, m._42, m._43);
 	}
 
 	override function draw( ctx : RenderContext ) {

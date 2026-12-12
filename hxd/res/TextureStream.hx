@@ -36,10 +36,13 @@ class TextureStream {
 	var completedTime = 0.;
 	var allocTime = 0.;
 	var registered = false;
+	var canStream = false;
 	var mipPos : Array<Int>;
 
 	public function new( image : Image ) {
 		this.image = image;
+		if( updateEvent == null )
+			updateEvent = haxe.MainLoop.add(updateStreaming);
 		update();
 	}
 
@@ -60,7 +63,7 @@ class TextureStream {
 	**/
 	public function loadMips( mip : Int, ?onDone : Void -> Void, priority = 0. ) {
 		if( mipStreaming ) {
-			targetMip = getValidMip(mip);
+			targetMip = isDisabled() ? 0 : getValidMip(mip);
 			if( texture.t != null ) requestMips(targetMip, priority);
 		}
 		if( onDone != null ) texture.waitLoad(onDone);
@@ -71,7 +74,7 @@ class TextureStream {
 		The mip levels up to BASE_SIZE are always kept.
 	**/
 	public function unloadMips( mip : Int ) {
-		if( !mipStreaming ) return;
+		if( !mipStreaming || isDisabled() ) return;
 		mip = getValidMip(mip);
 		if( mip <= targetMip ) return;
 		targetMip = mip;
@@ -115,19 +118,36 @@ class TextureStream {
 	}
 
 	function update() {
-		mipStreaming = !image.disableStreaming && inf.dataFormat == Dds && inf.mipLevels > 1 && inf.layerCount == 1 && !inf.flags.has(IsCube)
+		canStream = !image.disableStreaming && inf.dataFormat == Dds && inf.mipLevels > 1 && inf.layerCount == 1 && !inf.flags.has(IsCube)
 			&& h3d.Engine.getCurrent().driver.hasFeature(h3d.impl.Driver.Feature.ResidentMips);
+		mipStreaming = canStream && ENABLED;
 		if( mipStreaming )
 			texture.flags.set(Streamed);
 		else
 			texture.flags.unset(Streamed);
 		mipPos = null;
-		if( mipStreaming && !registered ) {
+		if( canStream && !registered ) {
 			registered = true;
 			streams.push(this);
-			if( updateEvent == null )
-				updateEvent = haxe.MainLoop.add(updateStreaming);
 		}
+	}
+
+	inline function isDisabled() {
+		return !ENABLED || image.disableStreaming;
+	}
+
+	function stopStreaming( priority : Float ) {
+		var t = texture;
+		if( t.t != null && t.residentMip > 0 ) {
+			targetMip = 0;
+			requestMips(0, priority);
+			return;
+		}
+		if( t.t == null ) {
+			cancelRead();
+			endLoading();
+		}
+		update();
 	}
 
 	/**
@@ -381,6 +401,12 @@ class TextureStream {
 	}
 
 	/**
+		Set to false to disable mip levels streaming : textures are loaded at full resolution.
+		Streamed textures then load their missing mip levels asynchronously, and are streamed again once it is set back to true.
+	**/
+	public static var ENABLED = true;
+
+	/**
 		The mip levels up to this size are always loaded.
 	**/
 	public static var BASE_SIZE = 32;
@@ -432,9 +458,13 @@ class TextureStream {
 		Extra free memory in bytes required to raise `maxVisibleSize`, on top of what the raise and the loads in progress need.
 	**/
 	public static var MAX_SIZE_RAISE_MARGIN : Float = 64 << 20;
+	/**
+		Set to true to let visible textures lose mip levels (see `maxVisibleSize`) when releasing hidden ones is not enough to meet the budget.
+	**/
+	public static var REDUCE_VISIBLE = false;
 
 	/**
-		When visible textures alone exceed the budget, the largest size (in pixels) they can load, 0 for no limit.
+		When visible textures alone exceed the budget and REDUCE_VISIBLE is set, the largest size (in pixels) they can load, 0 for no limit.
 		It is halved from the largest visible texture size (a 4K texture becomes 2K) until the budget is met, and doubled back when it fits.
 	**/
 	public static var maxVisibleSize(default, null) = 0;
@@ -486,9 +516,9 @@ class TextureStream {
 	}
 
 	/**
-		Runs once per main loop iteration, between two frames (a haxe.MainLoop event added with the first stream). Visible streamed textures load all their mip levels, up to `maxVisibleSize`.
+		Runs once per main loop iteration, between two frames (a haxe.MainLoop event added with the first TextureStream). Visible streamed textures load all their mip levels, up to `maxVisibleSize`.
 		When over budget, the textures not visible for HIDDEN_FRAMES lose one mip level at a time, least recently visible first.
-		If that is not enough, `maxVisibleSize` is halved.
+		If that is not enough and REDUCE_VISIBLE is set, `maxVisibleSize` is halved.
 	**/
 	static function updateStreaming() {
 		var engine = h3d.Engine.getCurrent();
@@ -508,6 +538,7 @@ class TextureStream {
 	static function manageStreams() {
 		var frame = hxd.Timer.frameCount;
 		frameUnloads = 0;
+		if( !REDUCE_VISIBLE ) maxVisibleSize = 0;
 		updateStreams(frame);
 		var excess = computeExcess(frame);
 		excessBytes = excess;
@@ -522,6 +553,8 @@ class TextureStream {
 		if( candidates.length == 0 ) {
 			if( waiting > 0 ) {
 				if( TextureStreamDebug.PROFILING ) status = "over budget, waiting for " + waiting + " recently hidden textures";
+			} else if( !REDUCE_VISIBLE ) {
+				if( TextureStreamDebug.PROFILING ) status = "over budget, visible textures kept (REDUCE_VISIBLE disabled)";
 			} else
 				lowerMaxSize(frame, maxSizeReady);
 			return;
@@ -535,16 +568,23 @@ class TextureStream {
 		var i = 0;
 		while( i < streams.length ) {
 			var s = streams[i];
-			if( !s.mipStreaming || s.image.stream != s ) {
+			if( s.image.stream == s && s.canStream ) {
+				if( s.mipStreaming ) {
+					if( s.isDisabled() )
+						s.stopStreaming(s.isVisible(frame) ? s.texture.residentMip : 0.);
+				} else if( ENABLED )
+					s.update();
+			}
+			if( s.image.stream != s || !s.canStream ) {
 				s.registered = false;
 				streams.splice(i, 1);
 				continue;
 			}
 			i++;
 			var t = s.texture;
-			if( t.t == null )
+			if( t.t == null || !s.mipStreaming )
 				continue;
-			if( s.isVisible(frame) )
+			if( s.isVisible(frame) && !s.isDisabled() )
 				updateVisible(s);
 			total += s.getResidentBytes();
 		}
@@ -607,7 +647,7 @@ class TextureStream {
 		var cost = 0.;
 		for( s in streams ) {
 			var t = s.texture;
-			if( t.t == null || !s.isVisible(frame) ) continue;
+			if( t.t == null || !s.isVisible(frame) || s.isDisabled() ) continue;
 			var mip = s.getMaxSizeMip();
 			if( t.residentMip > mip )
 				cost += s.getMipPos(t.residentMip) - s.getMipPos(mip);
@@ -622,7 +662,7 @@ class TextureStream {
 		var waiting = 0;
 		for( s in streams ) {
 			var t = s.texture;
-			if( t.t == null || s.isVisible(frame) || t.residentMip >= s.getMinMip() )
+			if( t.t == null || s.isVisible(frame) || s.isDisabled() || t.residentMip >= s.getMinMip() )
 				continue;
 			if( t.visibleFrame < frame - HIDDEN_FRAMES )
 				candidates.push(s);

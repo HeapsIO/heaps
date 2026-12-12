@@ -525,6 +525,8 @@ class Text extends Drawable {
 		var lines = new Array<Float>();
 		var dl = font.lineHeight + lineSpacing;
 		var t = splitRawText(text, 0, 0, lines);
+		// at most a glyph for each character
+		if( rebuild ) glyphs.reserve(t.length);
 
 		for ( lw in lines ) {
 			if ( lw > x ) x = lw;

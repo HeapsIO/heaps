@@ -1158,7 +1158,7 @@ class FlowComp extends ObjectComp implements domkit.Component.ComponentDecl<h2d.
 		o.layout = v ? Vertical : Horizontal;
 	}
 
-	static function set_horizontal( o : h2d.Flow, v ) {
+	static function set_horizontal( o : h2d.Flow, v : Bool ) {
 		o.layout = Horizontal;  // setting false resets to default
 	}
 
@@ -1225,6 +1225,7 @@ class InputComp extends TextComp implements domkit.Component.ComponentDecl<h2d.T
 	@:p var edit : Bool;
 	@:p(color) @:t(color) var backgroundColor : Null<Int>;
 	@:p var multiline : Bool;
+	@:p(none) var maxLength : Null<Int>;
 
 	static function create( parent : h2d.Object ) {
 		return new h2d.TextInput(hxd.res.DefaultFont.get(),parent);
@@ -1252,6 +1253,10 @@ class InputComp extends TextComp implements domkit.Component.ComponentDecl<h2d.T
 
 	static function set_multiline( o : h2d.TextInput, b ) {
 		o.multiline = b;
+	}
+
+	static function set_maxLength( o : h2d.TextInput, v ) {
+		o.maxLength = v;
 	}
 
 }

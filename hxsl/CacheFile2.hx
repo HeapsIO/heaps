@@ -30,12 +30,22 @@ class CacheFile2Loader {
 	var slistsBatch : Array<ShaderList> = [];
 	var slistsCompute : Array<ShaderList> = [];
 	var rtMap : Map<String, { rt : RuntimeShader, sl : hxsl.ShaderList }> = [];
+	var linked = 0;
 	#if heaps_mt_hxsl_cache
-	var workThread : sys.thread.Thread;
 	var event : haxe.MainLoop.MainEvent = null;
-	var rtMapReady : Bool = false;
-	var bcListsReady : Bool = false;
-	var linkDone : Bool = false;
+	var workMutex : sys.thread.Mutex;
+	var jobs : Array<{ sl : ShaderList, mode : RuntimeShader.LinkMode, sign : String }>;
+	var jobIndex = 0;
+	var jobsPhase = 0;
+	var running = 0;
+	var threads = 0;
+	var aborted = false;
+	var psoMutex : sys.thread.Mutex;
+	var psoQueue : Array<RuntimeShader> = [];
+	var psoIndex = 0;
+	var psoThreads = 0;
+	var psoRunning = 0;
+	var linkDone = false;
 	#end
 
 	public function new( cache : CacheFile2 ) {
@@ -85,80 +95,177 @@ class CacheFile2Loader {
 		}
 
 		#if heaps_mt_hxsl_cache
-		workThread = sys.thread.Thread.create(function() {
-			try {
-				threadLoop();
-			} catch( e ) {
-				Sys.println("[CacheFile2] Preload aborted: " + e.toString());
-				bcListsReady = true;
-				linkDone = true;
-				rtMapReady = true;
-			}
-		});
-		workThread.name = "CacheFile2Loader";
+		workMutex = new sys.thread.Mutex();
+		jobs = [for( l in slistsDefault ) { sl : l.sl, mode : Default, sign : l.sign }];
+		for( sl in slistsCompute )
+			jobs.push({ sl : sl, mode : Compute, sign : null });
+		var count = jobs.length == 0 && rtInfosBatch.length == 0 ? 0 : hxd.Math.imax(1, CacheFile2.LINK_THREADS);
+		threads = count;
+		running = count;
+		psoMutex = new sys.thread.Mutex();
+		psoThreads = count == 0 ? 0 : CacheFile2.PSO_THREADS;
+		// link threads join the pipelines threads once linking is done
+		psoRunning = psoThreads == 0 ? 0 : psoThreads + count;
+		for( i in 0...count ) {
+			var t = sys.thread.Thread.create(workerLoop);
+			t.name = "CacheFile2Loader";
+		}
+		for( i in 0...psoThreads ) {
+			var t = sys.thread.Thread.create(psoLoop);
+			t.name = "CacheFile2Pipelines";
+		}
 		event = haxe.MainLoop.add(update);
 		#else
-		threadLoop();
-		if( this.onDone != null )
-			this.onDone();
-		#end
-	}
-
-	function threadLoop() {
-		var driver = h3d.Engine.getCurrent()?.driver;
-		function link( sl : ShaderList, mode : RuntimeShader.LinkMode ) {
-			var rts = try cache.link(sl, mode) catch( e ) {
-				Sys.println("[CacheFile2] Failed to link " + [for( s in sl ) @:privateAccess s.shader.data.name].join(":") + ": " + e.toString());
-				return null;
-			}
-			driver?.warmupShader(rts);
-			return rts;
-		}
-
-		// Link ShaderList Default
+		cache.preloading = true;
 		for( l in slistsDefault ) {
 			var rts = link(l.sl, Default);
 			if( rts != null )
 				rtMap.set(l.sign, { rt : rts, sl : l.sl });
 		}
-
-		// Link ShaderList Compute
 		for( sl in slistsCompute )
 			link(sl, Compute);
-
-		#if heaps_mt_hxsl_cache
-		rtMapReady = true;
-		while( !bcListsReady ) {
-			Sys.sleep(0.1);
-		}
-		#else
 		buildBatchShaders();
-		#end
-
-		// Link ShaderList Batch
 		for( sl in slistsBatch )
 			link(sl, Batch);
-
-		#if heaps_mt_hxsl_cache
-		linkDone = true;
+		cache.preloading = false;
+		if( this.onDone != null )
+			this.onDone();
 		#end
 	}
 
+	function link( sl : ShaderList, mode : RuntimeShader.LinkMode ) {
+		if( CacheFile2.onPreloadProgress != null ) {
+			var total = rtInfosDefault.length + rtInfosBatch.length + rtInfosCompute.length;
+			#if heaps_mt_hxsl_cache
+			workMutex.acquire();
+			var n = ++linked;
+			workMutex.release();
+			#else
+			var n = ++linked;
+			#end
+			CacheFile2.onPreloadProgress(n, total);
+		}
+		var rts = try cache.link(sl, mode) catch( e ) {
+			Sys.println("[CacheFile2] Failed to link " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
+			return null;
+		}
+		#if heaps_mt_hxsl_cache
+		var pipelines = psoThreads == 0;
+		#else
+		var pipelines = true;
+		#end
+		try h3d.Engine.getCurrent()?.driver?.warmupShader(rts, true, pipelines) catch( e ) {
+			Sys.println("[CacheFile2] Failed to compile " + [for( s in sl ) @:privateAccess (s.shader.data.name + "," + s.priority + "," + s.constBits)].join(":"));
+			return rts;
+		}
+		#if heaps_mt_hxsl_cache
+		if( !pipelines ) {
+			psoMutex.acquire();
+			psoQueue.push(rts);
+			psoMutex.release();
+		}
+		#end
+		return rts;
+	}
+
 	#if heaps_mt_hxsl_cache
+	function workerLoop() {
+		linkLoop();
+		if( psoThreads > 0 )
+			psoLoop();
+	}
+
+	function linkLoop() {
+		var phase = 0;
+		while( phase < 2 ) {
+			workMutex.acquire();
+			if( aborted ) {
+				// still counted in the phase it has not finished
+				if( jobsPhase == phase ) running--;
+				workMutex.release();
+				return;
+			}
+			var job = null;
+			if( jobsPhase == phase ) {
+				if( jobIndex < jobs.length )
+					job = jobs[jobIndex++];
+				else {
+					running--;
+					phase++;
+				}
+			}
+			workMutex.release();
+			if( job == null ) {
+				if( phase < 2 && jobsPhase < phase )
+					Sys.sleep(0.005);
+				continue;
+			}
+			try {
+				var rts = link(job.sl, job.mode);
+				if( rts != null && job.sign != null ) {
+					workMutex.acquire();
+					rtMap.set(job.sign, { rt : rts, sl : job.sl });
+					workMutex.release();
+				}
+			} catch( e ) {
+				Sys.println("[CacheFile2] Preload aborted: " + e.toString());
+				workMutex.acquire();
+				aborted = true;
+				running--;
+				workMutex.release();
+				return;
+			}
+		}
+	}
+
+	function psoLoop() {
+		var driver = h3d.Engine.getCurrent()?.driver;
+		while( true ) {
+			psoMutex.acquire();
+			var rt = psoIndex < psoQueue.length ? psoQueue[psoIndex++] : null;
+			var done = rt == null && linkDone;
+			if( done )
+				psoRunning--;
+			psoMutex.release();
+			if( done )
+				return;
+			if( rt == null ) {
+				Sys.sleep(0.002);
+				continue;
+			}
+			try driver?.warmupShader(rt, false, true) catch( e ) {
+				Sys.println("[CacheFile2] Failed to create pipelines for " + rt.spec.signature + ": " + e.toString());
+			}
+		}
+	}
+
 	function update() {
-		if( !rtMapReady )
+		workMutex.acquire();
+		var busy = running > 0;
+		workMutex.release();
+		if( busy )
 			return;
-		if( !bcListsReady ) {
+		if( jobsPhase == 0 && !aborted && threads > 0 ) {
 			buildBatchShaders();
-			bcListsReady = true;
+			workMutex.acquire();
+			jobs = [for( sl in slistsBatch ) { sl : sl, mode : Batch, sign : null }];
+			jobIndex = 0;
+			running = threads;
+			jobsPhase = 1;
+			workMutex.release();
 			return;
 		}
-		if( linkDone ) {
-			if( this.onDone != null )
-				this.onDone();
-			event.stop();
-			event = null;
-		}
+		psoMutex.acquire();
+		linkDone = true;
+		busy = psoRunning > 0;
+		psoMutex.release();
+		if( busy )
+			return;
+		psoQueue = null;
+		if( this.onDone != null )
+			this.onDone();
+		event.stop();
+		event = null;
 	}
 	#end
 
@@ -255,7 +362,8 @@ class CacheFile2Loader {
 			var shgraph : hrt.shgraph.ShaderGraph = try cast hxd.res.Loader.currentInstance.load(name).toPrefab().load() catch( e : hxd.res.NotFound ) null;
 			if (shgraph == null)
 				return null;
-			return shgraph.makeShaderInstance();
+			// no param init : it would load the textures
+			return new hxsl.DynamicShader(shgraph.compile({}).shader);
 			#else
 			return null;
 			#end
@@ -276,6 +384,11 @@ class CacheFile2 extends Cache {
 	static var DEBUG : Bool = false;
 	static var LOAD_TIME : Float = 0.0;
 	public static var VERSION = 1;
+	public static var onPreloadProgress : (linked : Int, total : Int) -> Void;
+	#if heaps_mt_hxsl_cache
+	public static var LINK_THREADS = 1;
+	public static var PSO_THREADS = 1;
+	#end
 
 	var file : String;
 	var outFile : String;
@@ -283,8 +396,9 @@ class CacheFile2 extends Cache {
 
 	var isLoading : Bool = false;
 	var isDirty(default, set) : Bool = false;
-	#if heaps_mt_hxsl_cache
 	var compiledWhileLoading : Bool = false;
+	#if !heaps_mt_hxsl_cache
+	var preloading : Bool = false;
 	#end
 	var runtimesDefault : Array<RuntimeShader> = [];
 	var runtimesBatch : Array<RuntimeShader> = [];
@@ -308,11 +422,15 @@ class CacheFile2 extends Cache {
 		#end
 	}
 
+	var saveTimer : haxe.Timer;
+	var refKeys : Map<String, Bool>;
 	function set_isDirty( b : Bool ) {
 		if( isLoading )
 			return isDirty;
-		if( allowSave && !isDirty && b ) {
-			haxe.Timer.delay(saveIfModified, 1000);
+		if( allowSave && b ) {
+			if( saveTimer != null )
+				saveTimer.stop();
+			saveTimer = haxe.Timer.delay(() -> { saveTimer = null; saveIfModified(); }, 1000);
 		}
 		return isDirty = b;
 	}
@@ -345,6 +463,9 @@ class CacheFile2 extends Cache {
 			if( sys.thread.Thread.current() == sys.thread.Thread.main() )
 				compiledWhileLoading = true;
 		}
+		#else
+		if( isLoading && !preloading )
+			compiledWhileLoading = true;
 		#end
 		switch( mode ) {
 		case Default: runtimesDefault.push(rt);
@@ -367,13 +488,21 @@ class CacheFile2 extends Cache {
 	function load() {
 		isLoading = true;
 
+		var shaderCache = @:privateAccess h3d.impl.Driver.SHADER_CACHE;
+		if( shaderCache != null )
+			@:privateAccess shaderCache.suspendSave = true;
+
 		var tLoadStart = haxe.Timer.stamp();
 		var loader = new CacheFile2Loader(this);
 
-		loadFile(loader, file);
-		if( outFile != file ) {
+		var refInLocal = false;
+		if( outFile == file )
+			loadFile(loader, file);
+		else {
+			refKeys = [];
+			loadFile(loader, file, k -> refKeys.set(k, true));
 			try {
-				loadFile(loader, outFile);
+				loadFile(loader, outFile, k -> if( refKeys.exists(k) ) refInLocal = true);
 			} catch( e : Dynamic ) {
 				// ignore errors for local files
 			}
@@ -385,14 +514,18 @@ class CacheFile2 extends Cache {
 			CacheFile2.LOAD_TIME = dt;
 			log('${runtimesDefault.length + runtimesBatch.length} shaders loaded in ${hxd.Math.fmt(dt)}s');
 			isLoading = false;
-			#if heaps_mt_hxsl_cache
-			if( compiledWhileLoading )
+			// refInLocal : local file from an older version, holding a copy of the reference, rewrite it without it
+			if( compiledWhileLoading || refInLocal )
 				isDirty = true;
-			#end
+			if( shaderCache != null ) {
+				@:privateAccess shaderCache.suspendSave = false;
+				if( shaderCache.allowSave )
+					shaderCache.save();
+			}
 		});
 	}
 
-	static function loadFile( loader : CacheFile2Loader, file : String ) : Bool {
+	static function loadFile( loader : CacheFile2Loader, file : String, ?onKey : String -> Void ) : Bool {
 		if( !sys.FileSystem.exists(file) ) {
 			return false;
 		}
@@ -419,6 +552,7 @@ class CacheFile2 extends Cache {
 			var name = lkinfo[0];
 			var vars = haxe.Unserializer.run(lkinfo[1]);
 			loader.lkInfos.push({ name : name, vars : vars });
+			if( onKey != null ) onKey("L" + name);
 		}
 
 		while( true ) {
@@ -439,6 +573,7 @@ class CacheFile2 extends Cache {
 			}
 			var params = forced.length == 0 ? null : new hxsl.Cache.BatchInstanceParams(forced);
 			loader.bcMap.set(name, { sign : sign, params : params });
+			if( onKey != null ) onKey("B" + name);
 		}
 
 		var mode : RuntimeShader.LinkMode = Default;
@@ -471,6 +606,7 @@ class CacheFile2 extends Cache {
 				sl.push({ name : name, p : priority, constBits : constBits });
 			}
 			if( sl.length != 0 ) {
+				if( onKey != null ) onKey(mode.getName() + sign);
 				switch( mode ) {
 				case Default: loader.rtInfosDefault.push({ sign : sign, sl : sl });
 				case Batch: loader.rtInfosBatch.push({ sign : sign, sl : sl });
@@ -655,9 +791,12 @@ class CacheFile2 extends Cache {
 	function _save() {
 		var out = new haxe.io.BytesOutput();
 		out.writeString('CF2-$VERSION\n', UTF8);
+		inline function isRef( key : String ) return refKeys != null && refKeys.exists(key);
 
 		linkers.sort((l1, l2) -> Reflect.compare(l1.name, l2.name));
 		for( lk in linkers ) {
+			if( isRef("L" + lk.name) )
+				continue;
 			var serializer = new haxe.Serializer();
 			serializer.useCache = true;
 			serializer.useEnumIndex = true;
@@ -669,6 +808,8 @@ class CacheFile2 extends Cache {
 		batchers.sort((b1, b2) -> Reflect.compare(b1.name, b2.name));
 		for( bc in batchers ) {
 			var name = bc.name;
+			if( isRef("B" + name) )
+				continue;
 			var slsign = bc.rt.spec.signature;
 			var params = bc.params == null ? [] : [for( s in @:privateAccess bc.params.forcedPerInstance ) s.shader+"="+s.params.join(",")];
 			out.writeString('${name};${slsign};${params.join(":")}\n');
@@ -693,26 +834,32 @@ class CacheFile2 extends Cache {
 			}
 			return constBits;
 		}
-		function writeRtArr( rtArr : Array<RuntimeShader> ) {
+		function writeRtArr( rtArr : Array<RuntimeShader>, mode : RuntimeShader.LinkMode ) {
+			var b = new StringBuf();
+			var prefix = mode.getName();
 			for( rt in rtArr ) {
-				if( rt.spec.instances.length == 0 )
+				if( rt.spec.instances.length == 0 || isRef(prefix + rt.spec.signature) )
 					continue;
-				out.writeString(rt.spec.signature + ";");
+				b.add(rt.spec.signature);
+				b.addChar(";".code);
 				for( inst in rt.spec.instances ) {
-					var name = @:privateAccess inst.shader.data.name;
-					var priority = inst.index;
-					var constBits = inst.bits;
-					out.writeString('${name},${priority},${constBits}:');
-					collectRemapConstBits(inst.shader, constBits);
+					b.add(@:privateAccess inst.shader.data.name);
+					b.addChar(",".code);
+					b.add(inst.index);
+					b.addChar(",".code);
+					b.add(inst.bits);
+					b.addChar(":".code);
+					collectRemapConstBits(inst.shader, inst.bits);
 				}
-				out.writeString("\n");
+				b.addChar("\n".code);
 			}
-			out.writeString("\n");
+			b.addChar("\n".code);
+			out.writeString(b.toString());
 		}
 		// Batch should be after Default for reconstruction
-		writeRtArr(runtimesDefault);
-		writeRtArr(runtimesBatch);
-		writeRtArr(runtimesCompute);
+		writeRtArr(runtimesDefault, Default);
+		writeRtArr(runtimesBatch, Batch);
+		writeRtArr(runtimesCompute, Compute);
 
 		var formats = [ for( uid => v in formatRemap ) { uid : uid, format : [for( i in v.getInputs() ) '${i.name},${i.type.toInt()},${i.precision.toInt()}'].join(":") } ];
 		formats.sort((f1, f2) -> Reflect.compare(f1.format, f2.format));

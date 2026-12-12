@@ -27,7 +27,7 @@ class StreamingFeedback {
 	var maxIndex = 0;
 	var zero : haxe.io.Bytes;
 	var frameId = 0;
-	var trackedFrame : Map<Int, Int> = [];
+	var trackedFrame : Array<Int> = [];
 	var submitSeq = 0;
 	var heldSeq = 0;
 	var held : Array<h3d.mat.Texture> = [];
@@ -72,9 +72,10 @@ class StreamingFeedback {
 		var s = current;
 		if( s.size <= maxIndex ) {
 			s.buffer?.dispose();
-			s.size = (maxIndex + SIZE_ALIGN) & ~(SIZE_ALIGN - 1);
-			s.buffer = new h3d.Buffer(s.size, hxd.BufferFormat.INDEX32, [UniformBuffer, ReadWriteBuffer]);
-			s.bytes = haxe.io.Bytes.alloc(s.size << 2);
+			var size = (maxIndex + SIZE_ALIGN) & ~(SIZE_ALIGN - 1);
+			s.buffer = new h3d.Buffer(size, hxd.BufferFormat.INDEX32, [UniformBuffer, ReadWriteBuffer]);
+			s.bytes = haxe.io.Bytes.alloc(size << 2);
+			s.size = size;
 		}
 		if( zero == null || zero.length < s.size << 2 ) {
 			zero = haxe.io.Bytes.alloc(s.size << 2);
@@ -99,9 +100,9 @@ class StreamingFeedback {
 				t.markVisible();
 				continue;
 			}
-			if( trackedFrame.get(index) == frameId )
+			if( trackedFrame[index] == frameId )
 				continue;
-			trackedFrame.set(index, frameId);
+			trackedFrame[index] = frameId;
 			s.handles.push(h);
 		}
 	}

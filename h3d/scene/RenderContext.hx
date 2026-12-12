@@ -12,6 +12,8 @@ private class SharedGlobal {
 	}
 }
 
+private typedef DispatchList = Array<Object>;
+
 class View {
 	public var idx : Int;
 	public var frustum : Frustum;
@@ -84,6 +86,7 @@ class RenderContext extends h3d.impl.RenderContext {
 	var cachedPassObjects : Array<Renderer.PassObjects>;
 	var cachedPos : Int;
 	var passes : Array<h3d.pass.PassObject>;
+	var dispatchers : Array<DispatchList>;
 	var lights : Light;
 
 	var cameraFrustumBuffer : h3d.Buffer = null;
@@ -114,6 +117,7 @@ class RenderContext extends h3d.impl.RenderContext {
 		cachedShaderList = [];
 		cachedPassObjects = [];
 		passes = [];
+		dispatchers = [];
 		initGlobals();
 	}
 
@@ -200,12 +204,34 @@ class RenderContext extends h3d.impl.RenderContext {
 		pixelSize = getCurrentPixelSize();
 		setCamera(scene.camera);
 		numViews = 1;
+		currentView.idx = 0;
 		if( streamingFeedback != null ) streamingFeedback.begin();
 	}
 
 	public inline function nextPass() {
 		cachedPos = 0;
 		drawPass = null;
+	}
+
+	public function emitDispatch( obj : Object, passName : String ) {
+		var id = hxsl.Globals.allocID(passName);
+		var list = dispatchers[id];
+		if( list == null ) {
+			list = [];
+			dispatchers[id] = list;
+		}
+		list.push(obj);
+	}
+
+	public function dispatchPass( passName : String ) @:privateAccess {
+		var list = dispatchers[hxsl.Globals.allocID(passName)];
+		if( list == null )
+			return;
+		var count = engine.dispatches;
+		for( o in list )
+			o.dispatch(this);
+		if( engine.dispatches != count )
+			memoryBarrier();
 	}
 
 	public inline function getGlobal(name) : Dynamic {
@@ -273,16 +299,9 @@ class RenderContext extends h3d.impl.RenderContext {
 		for ( s in computeLink )
 			s.updateConstants(globals);
 		var rt = hxsl.Cache.get().link(computeLink, Compute);
-		// upload buffers
-		engine.driver.selectShader(rt);
-		var buf = shaderBuffers;
-		buf.grow(rt);
-		fillGlobals(buf, rt);
-		engine.uploadShaderBuffers(buf, Globals);
-		fillParams(buf, rt, computeLink, true);
-		engine.uploadInstanceShaderBuffers(buf);
-		engine.driver.computeDispatch(x,y,z, barrier);
-		@:privateAccess engine.dispatches++;
+		engine.selectShader(rt);
+		if( !engine.shaderFailed && h3d.impl.RenderError.guard(uploadComputeParams(rt), Params(rt)) )
+			engine.computeDispatch(x, y, z, barrier);
 		if ( computeLink == tmpComputeLink )
 			tmpComputeLink.s = null;
 		computeLink = null;
@@ -291,6 +310,15 @@ class RenderContext extends h3d.impl.RenderContext {
 			done();
 			if( prev != null ) prev.setCurrent();
 		}
+	}
+
+	function uploadComputeParams( rt : hxsl.RuntimeShader ) {
+		var buf = shaderBuffers;
+		buf.grow(rt);
+		fillGlobals(buf, rt);
+		engine.uploadShaderBuffers(buf, Globals);
+		fillParams(buf, rt, computeLink, true);
+		engine.uploadInstanceShaderBuffers(buf);
 	}
 
 	public function emitLight( l : Light ) {
@@ -427,6 +455,9 @@ class RenderContext extends h3d.impl.RenderContext {
 			c.next = null;
 		}
 		passes.resize(0);
+		for( l in dispatchers )
+			if( l != null )
+				l.resize(0);
 		lights = null;
 
 		cameraFrustumUploaded = false;

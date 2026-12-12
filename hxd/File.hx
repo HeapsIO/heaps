@@ -200,6 +200,29 @@ class File {
 		#end
 	}
 
+	public static function rename( path : String, newPath : String ) {
+		#if nodejs
+		sys.FileSystem.rename(path, newPath);
+		#elseif sys
+		try sys.FileSystem.rename(path, newPath) catch( e : Dynamic ) {
+			if( !sys.FileSystem.exists(path) || (sys.FileSystem.exists(newPath) && sys.FileSystem.isDirectory(newPath)) )
+				throw e;
+			for( i in 0...5 ) {
+				try {
+					if( sys.FileSystem.exists(newPath) ) sys.FileSystem.deleteFile(newPath);
+					sys.FileSystem.rename(path, newPath);
+					return;
+				} catch( e2 : Dynamic ) {
+					if( i == 4 || !sys.FileSystem.exists(path) ) throw e2;
+				}
+				Sys.sleep(0.05);
+			}
+		}
+		#else
+		throw "Not supported";
+		#end
+	}
+
 	public static function listDirectory( path : String ) {
 		#if (sys || nodejs)
 		return sys.FileSystem.readDirectory(path);

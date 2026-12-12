@@ -133,6 +133,10 @@ class HtmlText extends Text {
 			m._43 = (dropShadow.color & 0xFF) / 255;
 			m._44 = dropShadow.alpha;
 			glyphs.drawWith(ctx, this);
+			for( e in elements ) {
+				var g = Std.downcast(e, TileGroup);
+				if( g != null && g.visible ) g.drawWith(ctx, this);
+			}
 			dropMatrix.enabled = false;
 			drawColorShadow(ctx, dropShadow.alpha * color.a);
 			absX = oldX;
@@ -868,6 +872,8 @@ class HtmlText extends Text {
 			newLine = false;
 			var t = e.nodeValue;
 			var dy = metrics[sizePos].baseLine - font.baseLine;
+			// at most a glyph for each character, all into the group of the font in use
+			if( rebuild ) glyphs.reserve(t.length);
 			var i = 0;
 			while( i < t.length ) {
 				var cc = hxd.Charset.codeAt(t, i);
