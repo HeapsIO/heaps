@@ -38,6 +38,10 @@ class Window {
 	**/
 	public var textInputActive(default, null) : Bool = false;
 	/**
+		The kind of text the last `startTextInput` was for, which a soft keyboard is set up for.
+	**/
+	public var textInputType(default, null) : TextInputType = Text;
+	/**
 		Last text input area sent with `setTextInputArea`, in window pixels, or null if none was set.
 	**/
 	public var textInputArea(default, null) : Null<{x:Int, y:Int, w:Int, h:Int, cursor:Int}> = null;
@@ -111,11 +115,14 @@ class Window {
 	/**
 		Enables text input and IME composition for this window. Call when a text field gets focus.
 
+		`type` is the kind of text the field takes, which a soft keyboard is set up for (see `TextInputType`).
+
 		Heaps' HL backend sets SDL_IME_IMPLEMENTED_UI="composition", so the OS draws no composition box: any app
 		widget that calls startTextInput itself must handle ETextComposition (h2d.TextInput does).
 	**/
-	public function startTextInput() : Void {
+	public function startTextInput( type : TextInputType = Text ) : Void {
 		textInputActive = true;
+		textInputType = type;
 	}
 
 	/**

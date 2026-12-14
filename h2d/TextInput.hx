@@ -65,6 +65,14 @@ class TextInput extends Text {
 		When disabled, showSoftwareKeyboard will not be called.
 	**/
 	public var useSoftwareKeyboard : Bool = true;
+
+	/**
+		The kind of text this input takes, given to `hxd.Window.startTextInput` when it gets the focus: a soft keyboard
+		is set up for it. A `Password` input gets a keyboard that offers no suggestions, learns nothing and capitalizes
+		nothing. A change takes effect the next time the input gets the focus.
+	**/
+	public var inputType : hxd.TextInputType = Text;
+
 	public static dynamic function showSoftwareKeyboard(target:TextInput) {}
 	public static dynamic function hideSoftwareKeyboard(target:TextInput) {}
 	public dynamic function onSoftwareKeyboardEnd(isSubmit: Bool) {}
@@ -180,7 +188,7 @@ class TextInput extends Text {
 			if ( useSoftwareKeyboard && canEdit )
 				showSoftwareKeyboard(this);
 			if( canEdit && !e.cancel && win != null )
-				win.startTextInput();
+				win.startTextInput(inputType);
 		}
 		interactive.onFocusLost = function(e) {
 			commitComposition();
@@ -1082,7 +1090,7 @@ class TextInput extends Text {
 		var win = hxd.Window.getInstance();
 		if( win != null && win.textInputActive && interactive.hasFocus() ) {
 			win.stopTextInput();
-			win.startTextInput();
+			win.startTextInput(inputType);
 		}
 		if( t == "" || !canEdit ) return;
 		beforeChange();
