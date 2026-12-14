@@ -99,7 +99,11 @@ class Convert {
 	function save(bytes:haxe.io.Bytes) {
 		var tmp = dstPath + "." + Std.random(0x7FFFFFFF) + ".tmp";
 		hxd.File.saveBytes(tmp, bytes);
-		hxd.File.rename(tmp, dstPath);
+		try hxd.File.rename(tmp, dstPath) catch( e : Dynamic ) {
+			var same = try hxd.File.getBytes(dstPath).compare(bytes) == 0 catch( e2 : Dynamic ) false;
+			hxd.File.delete(tmp);
+			if( !same ) throw e;
+		}
 	}
 
 	function command(cmd:String, args:Array<String>) {
