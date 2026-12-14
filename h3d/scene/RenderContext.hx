@@ -213,8 +213,8 @@ class RenderContext extends h3d.impl.RenderContext {
 		drawPass = null;
 	}
 
-	public function emitDispatch( obj : Object, passName : String ) {
-		var id = hxsl.Globals.allocID(passName);
+	public function emitDispatch( obj : Object, ?passName : String ) {
+		var id = dispatchID(passName);
 		var list = dispatchers[id];
 		if( list == null ) {
 			list = [];
@@ -223,8 +223,8 @@ class RenderContext extends h3d.impl.RenderContext {
 		list.push(obj);
 	}
 
-	public function dispatchPass( passName : String ) @:privateAccess {
-		var list = dispatchers[hxsl.Globals.allocID(passName)];
+	public function dispatchPass( ?passName : String ) @:privateAccess {
+		var list = dispatchers[dispatchID(passName)];
 		if( list == null )
 			return;
 		var count = engine.dispatches;
@@ -232,6 +232,10 @@ class RenderContext extends h3d.impl.RenderContext {
 			o.dispatch(this);
 		if( engine.dispatches != count )
 			memoryBarrier();
+	}
+
+	inline function dispatchID( passName : String ) {
+		return passName == null ? 0 : hxsl.Globals.allocID(passName) + 1;
 	}
 
 	public inline function getGlobal(name) : Dynamic {

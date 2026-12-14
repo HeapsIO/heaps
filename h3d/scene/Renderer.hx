@@ -192,6 +192,9 @@ class Renderer extends hxd.impl.AnyProps {
 		throw "Not implemented";
 	}
 
+	function beginRender() {
+	}
+
 	public function start() {
 	}
 
@@ -216,6 +219,8 @@ class Renderer extends hxd.impl.AnyProps {
 		for( p in passes )
 			passObjects.set(p.name, p);
 		ctx.textures.begin();
+		beginRender();
+		ctx.dispatchPass();
 		if( ctx.computingStatic )
 			computeStatic();
 		else

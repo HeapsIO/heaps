@@ -705,6 +705,12 @@ class Renderer extends h3d.scene.Renderer {
 		ctx.setGlobal("DIFFUSE_ONLY", renderMode == LightProbe);
 	}
 
+	override function beginRender() {
+		if( ctx.computingStatic )
+			return;
+		beginPbr();
+	}
+
 	function beginPbr() {
 		#if render_graph
 		if ( dumpFrame == hxd.Timer.frameCount ) {
@@ -855,7 +861,6 @@ class Renderer extends h3d.scene.Renderer {
 	}
 
 	override function render() {
-		beginPbr();
 		setTarget(textures.depth);
 		ctx.engine.clearF(new h3d.Vector4(getDepthClearValue()));
 
