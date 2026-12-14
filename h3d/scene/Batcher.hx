@@ -2,10 +2,6 @@ package h3d.scene;
 
 /** Batcher API **/
 
-enum BatcherFlags {
-	ManualEmitGPU;
-}
-
 @:allow(h3d.scene.Batcher)
 class ObjectInstance {
 	public var meshes : Array<MeshInstance>;
@@ -106,8 +102,8 @@ class Batcher extends h3d.scene.Object {
 	public var shadowMaxDistance = -1.0;
 	public var shadowCameraFrustumCulling = false; // Aggressive culling inside Shadow passes, using player camera frustum
 	public var hzbCulling = false;
+	public var dispatchPass : String = null;
 	public var isRelative : Bool = false;
-	public var batchFlags = new haxe.EnumFlags<BatcherFlags>();
 	public var syncShader : SyncShaderInterface;
 	var applyTransformShader : h3d.shader.ApplyTransformShader;
 
@@ -122,7 +118,8 @@ class Batcher extends h3d.scene.Object {
 
 	var renderer : h3d.scene.Renderer;
 	var globalShaders : Map<String, Array<hxsl.Shader>>;
-	var cullEvent : String;
+	var syncEvent : String;
+	var emitEvent : String;
 
 	static inline var MAX_SHADOW_CASCADES = 4;
 	var cascadeMap : h3d.pass.CascadeShadowMap;
@@ -198,12 +195,10 @@ class Batcher extends h3d.scene.Object {
 						p.pass.removeShader(s);
 	}
 
-	public function new( parent : h3d.scene.Object, renderer : h3d.scene.Renderer, library : BatchLibrary = null, batchFlags = null ) {
+	public function new( parent : h3d.scene.Object, renderer : h3d.scene.Renderer, library : BatchLibrary = null ) {
 		if ( !h3d.Engine.getCurrent().driver.hasFeature(Bindless) )
 			throw "h3d.scene.Batcher requires Bindless support.";
 		super(parent);
-		if ( batchFlags != null )
-			this.batchFlags = batchFlags;
 		shouldDisposeLibrary = library == null;
 		this.library = shouldDisposeLibrary ? new BatchLibrary() : library;
 		this.renderer = renderer;
@@ -300,28 +295,22 @@ class Batcher extends h3d.scene.Object {
 					p.culled = !visible;
 	}
 
-	public function syncGPU(ctx : h3d.scene.RenderContext) {
-		if ( !batchFlags.has(ManualEmitGPU) )
-			throw "Can't call syncGPU without flag ManualEmitGPU";
+	function syncGPU(ctx : h3d.scene.RenderContext) {
+		if ( syncEvent == null )
+			syncEvent = "Sync " + (name ?? "Batcher");
+		ctx.engine.driver.beginEvent(syncEvent);
 		for ( b in batches )
 			b.syncGPU(ctx);
-		ctx.memoryBarrier();
-	}
-
-	public function emitGPU(ctx : h3d.scene.RenderContext) {
-		if ( !batchFlags.has(ManualEmitGPU) )
-			throw "Can't call emitGPU without flag ManualEmitGPU";
-		beginCullEvent(ctx);
-		for ( b in batches )
-			b.emitGPU(ctx);
-		ctx.memoryBarrier();
 		ctx.engine.driver.endEvent();
 	}
 
-	function beginCullEvent( ctx : h3d.scene.RenderContext ) {
-		if ( cullEvent == null )
-			cullEvent = "Cull " + (name ?? "Batcher");
-		ctx.engine.driver.beginEvent(cullEvent);
+	function emitGPU(ctx : h3d.scene.RenderContext) {
+		if ( emitEvent == null )
+			emitEvent = "Emit " + (name ?? "Batcher");
+		ctx.engine.driver.beginEvent(emitEvent);
+		for ( b in batches )
+			b.emitGPU(ctx);
+		ctx.engine.driver.endEvent();
 	}
 
 	override function emit( ctx : h3d.scene.RenderContext ) {
@@ -353,16 +342,17 @@ class Batcher extends h3d.scene.Object {
 			applyTransformShader = null;
 		}
 
-		var doDispatch = !batchFlags.has(ManualEmitGPU);
-		if ( doDispatch )
-			beginCullEvent(ctx);
 		for ( batchID => b in batches )
-			b.emit(ctx, batchID, doDispatch);
+			b.emit(ctx, batchID);
+		ctx.emitDispatch(this, dispatchPass);
+	}
 
-		if ( doDispatch ) {
+	override function dispatch( ctx : h3d.scene.RenderContext ) {
+		if ( syncShader != null ) {
+			syncGPU(ctx);
 			ctx.memoryBarrier();
-			ctx.engine.driver.endEvent();
 		}
+		emitGPU(ctx);
 	}
 
 	override function draw(ctx : h3d.scene.RenderContext ) {
@@ -641,15 +631,13 @@ private class Batch {
 		}
 	}
 
-	public function emit( ctx : h3d.scene.RenderContext, batchID : Int, doEmitGPU : Bool ) {
+	public function emit( ctx : h3d.scene.RenderContext, batchID : Int ) {
 		if ( totalInstanceCount == 0 )
 			return;
 
 		for ( i => p in passes ) {
 			if ( p.totalInstanceCount == 0 )
 				continue;
-			if ( doEmitGPU )
-				p.emitGPU(ctx);
 			ctx.emitPass(p.pass, batcher).index = i << 16 | batchID;
 			batcher.library.checkOffsetBuffer(p.totalInstanceCount);
 		}
