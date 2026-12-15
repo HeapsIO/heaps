@@ -60,6 +60,8 @@ class Window {
 	var curMouseX : Float = 0.;
 	var curMouseY : Float = 0.;
 	var pointerLockTarget : js.html.Element;
+	// Lock refused by the browser: relative moves are read from unlocked mouse events
+	var pointerLockRefused = false;
 
 	var canvas : js.html.CanvasElement;
 	var customCanvas : Bool;
@@ -413,6 +415,7 @@ class Window {
 		var target = this.pointerLockTarget = canvas != null ? canvas : Browser.window.document.documentElement;
 
 		if ( v == Absolute ) {
+			pointerLockRefused = false;
 			if ( target.ownerDocument.pointerLockElement == target ) target.ownerDocument.exitPointerLock();
 		} else if ( canLockMouse ) {
 			if ( target.ownerDocument.pointerLockElement != target ) requestPointerLock(target);
@@ -421,9 +424,18 @@ class Window {
 	}
 
 	function requestPointerLock( target : js.html.Element ) {
-		// Chromium returns a Promise that rejects when locking is refused (e.g. relocking too soon after an exit)
-		var p : js.lib.Promise<Dynamic> = (cast target).requestPointerLock();
-		if ( p != null ) p.catchError(e -> if ( e?.name != "NotAllowedError" ) js.Browser.console.warn(e));
+		// Chromium returns a Promise that rejects when locking is refused (e.g. relocking too soon after an exit).
+		// The handlers must be chained right after the call : any code in between (e.g. a null check) makes V8 predict
+		// the rejection as uncaught, and an attached debugger breaks on it.
+		try {
+			var p : js.lib.Promise<Dynamic> = (cast target).requestPointerLock();
+			p.then(_ -> pointerLockRefused = false).catchError(e -> {
+				if ( mouseMode != Absolute ) pointerLockRefused = true;
+				if ( e?.name != "NotAllowedError" ) js.Browser.console.warn(e);
+			});
+		} catch (e) {
+			// No Promise returned (Firefox)
+		}
 	}
 
 	function get_vsync() : Bool return true;
@@ -450,7 +462,7 @@ class Window {
 			// If we attempted to enter locked mode when browser didn't let us - try to enter locked mode on user click.
 			if ( pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget ) {
 				requestPointerLock(pointerLockTarget);
-				if (discardMouseCaptureEvent) {
+				if (discardMouseCaptureEvent && !pointerLockRefused) {
 					// Avoid stray ERelease due to discarded EPush event.
 					discardMouseUp = e.button;
 					return;
@@ -501,7 +513,7 @@ class Window {
 				curMouseY = e.clientY;
 				event(new Event(EMove, mouseX, mouseY));
 			case Relative(callback, _):
-				if (pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget) return;
+				if (!pointerLockRefused && pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget) return;
 				var ev = new Event(EMove, e.movementX, e.movementY);
 				callback(ev);
 				if (!ev.cancel && ev.propagate) {
@@ -512,7 +524,7 @@ class Window {
 					event(ev);
 				}
 			case AbsoluteUnbound(_):
-				if (pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget) return;
+				if (!pointerLockRefused && pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget) return;
 				curMouseX += e.movementX;
 				curMouseY += e.movementY;
 				event(new Event(EMove, mouseX, mouseY));
