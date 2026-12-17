@@ -24,6 +24,7 @@ class CascadeShadowMap extends Shadows {
 	var casterBounds = new h3d.col.Bounds();
 	var cullingView = new h3d.Matrix();
 	var cullingFrame = -1;
+	var views : Array<h3d.scene.RenderContext.View> = [];
 
 	public var cascadeViewProj = new h3d.Matrix();
 	public var params : Array<CascadeParams> = [];
@@ -44,8 +45,6 @@ class CascadeShadowMap extends Shadows {
 		lightCameras = [];
 		for ( i in 0...cascade )
 			lightCameras.push({ view : new h3d.Matrix(), proj : new h3d.Matrix(), viewProj : new h3d.Matrix(), scale : new h3d.Vector4(), offset : new h3d.Vector4(), orthoBounds : new h3d.col.Bounds() });
-		if ( ctx != null )
-			ctx.updateNumViews(cascade + 1);
 		return cascade;
 	}
 	public var debugShader : Bool = false;
@@ -370,8 +369,14 @@ class CascadeShadowMap extends Shadows {
 		return i == 0 ? 0.0 : getMinCasterSize(i);
 	}
 
-	public function isCascadeView( view : h3d.scene.RenderContext.View ) : Bool {
-		return view.idx > 0 && view.frustum == lightCamera.frustum;
+	public function getView( i : Int ) : h3d.scene.RenderContext.View {
+		var view = views[i];
+		if( view == null ) {
+			view = new h3d.scene.RenderContext.View(i + 1);
+			views[i] = view;
+		}
+		view.frustum = lightCamera.frustum;
+		return view;
 	}
 
 	public dynamic function customCullPasses(passes : h3d.pass.PassList, frustum : h3d.col.Frustum, i : Int, minSize : Float) {
@@ -395,7 +400,7 @@ class CascadeShadowMap extends Shadows {
 		if( !filterPasses(passes) )
 			return;
 
-		var prevCtxViewFrustum = ctx.currentView.frustum;
+		var prevView = ctx.currentView;
 		updateCascades();
 
 		cullPasses(passes, function(col) return col.inFrustum(lightCamera.frustum));
@@ -427,7 +432,7 @@ class CascadeShadowMap extends Shadows {
 			lightCamera.orthoBounds.load(lc.orthoBounds);
 			lightCamera.orthoBounds.zMin = casterZMin;
 			lightCamera.update();
-			ctx.setCurrentView(i + 1, lightCamera.frustum);
+			ctx.setCurrentView(getView(i));
 			customCullPasses(passes, lightCamera.frustum, i, dimension);
 			processShadowMap( passes, cascades, copyTex, i, sort);
 			passes.load(p);
@@ -437,7 +442,7 @@ class CascadeShadowMap extends Shadows {
 		ctx.engine.setDepthBias(0, 0);
 		syncCascadeShader(cascades);
 
-		ctx.setCurrentView(0, prevCtxViewFrustum);
+		ctx.setCurrentView(prevView);
 
 		#if editor
 		drawDebug();

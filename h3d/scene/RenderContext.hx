@@ -47,8 +47,8 @@ class RenderContext extends h3d.impl.RenderContext {
 
 	public var hzb : h3d.mat.Texture;
 
-	public var numViews : Int = 1;
-	public var currentView : View = new h3d.scene.View(0);
+	public var currentView : View;
+	var defaultView = new View(0);
 
 	public var prevCamera : h3d.Camera;
 	public var prevWorldDelta : h3d.Vector;
@@ -118,6 +118,7 @@ class RenderContext extends h3d.impl.RenderContext {
 		cachedPassObjects = [];
 		passes = [];
 		dispatchers = [];
+		currentView = defaultView;
 		initGlobals();
 	}
 
@@ -146,7 +147,7 @@ class RenderContext extends h3d.impl.RenderContext {
 			cameraJitterOffsets = new h3d.Vector4( 0.0, 0.0, 0.0, 0.0 );
 		cameraViewProj = camera.m;
 		cameraInverseViewProj = camera.getInverseViewProj();
-		currentView.frustum = camera.frustum;
+		defaultView.frustum = camera.frustum;
 		visibilityFrustum = camera.frustum;
 		visibilityObject = null;
 	}
@@ -157,13 +158,8 @@ class RenderContext extends h3d.impl.RenderContext {
 		pixelSize = new h3d.Vector(2 / width, 2 / height);
 	}
 
-	public function updateNumViews( numViews : Int ) {
-		this.numViews = numViews;
-	}
-
-	public function setCurrentView( viewIdx : Int, viewFrustum : Frustum ) {
-		currentView.idx = viewIdx;
-		currentView.frustum = viewFrustum;
+	public function setCurrentView( view : View ) {
+		currentView = view;
 	}
 
 	public function setupTarget() {
@@ -203,8 +199,7 @@ class RenderContext extends h3d.impl.RenderContext {
 		globalFrame = frame;
 		pixelSize = getCurrentPixelSize();
 		setCamera(scene.camera);
-		numViews = 1;
-		currentView.idx = 0;
+		currentView = defaultView;
 		if( streamingFeedback != null ) streamingFeedback.begin();
 	}
 

@@ -122,44 +122,71 @@ class Batcher extends h3d.scene.Object {
 	var syncEvent : String;
 	var emitEvent : String;
 
-	static inline var MAX_SHADOW_CASCADES = 4;
-	var cascadeMap : h3d.pass.CascadeShadowMap;
-	var cascadeFrame = -1;
-	var cascadeCount = 0;
-	var cascadeView = new h3d.Matrix();
-	var cascadeMin = [for( i in 0...MAX_SHADOW_CASCADES ) new h3d.Vector4()];
-	var cascadeMax = [for( i in 0...MAX_SHADOW_CASCADES ) new h3d.Vector4()];
-	var cascadeBounds = new h3d.col.Bounds();
+	static final COMMAND_FMT = hxd.BufferFormat.make([{ name : "", type : DVec4 }, { name : "", type : DFloat }]);
+	static final VIEW_FMT = hxd.BufferFormat.make([
+		{ name : "planeStart", type : DFloat },
+		{ name : "planeCount", type : DFloat },
+		{ name : "maxDistance", type : DFloat },
+		{ name : "minSize", type : DFloat },
+		{ name : "testCameraFrustum", type : DFloat },
+		{ name : "testHzb", type : DFloat },
+		{ name : "writeFeedback", type : DFloat },
+		{ name : "padding", type : DFloat },
+	]);
+	static final PASS_INFOS_FMT = hxd.BufferFormat.make([
+		{ name : "firstThreadGroup", type : DFloat },
+		{ name : "instanceCount", type : DFloat },
+		{ name : "paramsSize", type : DFloat },
+		{ name : "modelViewPos", type : DFloat },
+		{ name : "viewStart", type : DFloat },
+		{ name : "viewCount", type : DFloat },
+		{ name : "commandOffset", type : DFloat },
+		{ name : "countOffset", type : DFloat },
+		{ name : "subMeshInfos", type : DFloat },
+		{ name : "lodInfos", type : DFloat },
+		{ name : "instancesData", type : DFloat },
+		{ name : "instancesInfos", type : DFloat },
+		{ name : "subPartInfos", type : DFloat },
+		{ name : "textureHandlePos", type : DFloat },
+		{ name : "textureHandleCount", type : DFloat },
+		{ name : "padding", type : DFloat },
+	]);
+	var commandBuilder = new BatchCommandBuilder();
+	var passLookupBytes : haxe.io.Bytes;
+	var passInfosBytes : haxe.io.Bytes;
+	var viewData = new hxd.FloatBuffer();
+	var viewKeys : Array<h3d.scene.RenderContext.View> = [];
+	var viewPlaneData = new hxd.FloatBuffer();
+	var zeros : haxe.io.Bytes;
+	var command = new h3d.impl.InstanceBuffer();
 
-	function prepareCascades( ctx : h3d.scene.RenderContext ) : Int {
-		if ( cascadeFrame == ctx.frame )
-			return cascadeCount;
-		cascadeFrame = ctx.frame;
-		cascadeCount = 0;
-		cascadeMap = null;
+	static inline var BUFFERS_SHRINK_FRAMES = 60;
+	var passLookup : h3d.Buffer;
+	var passInfos : h3d.Buffer;
+	var views : h3d.Buffer;
+	var viewPlanes : h3d.Buffer;
+	var commands : h3d.Buffer;
+	var counts : h3d.Buffer;
+	var buffersOversizedFrames = 0;
+
+	var tmpBounds = new h3d.col.Bounds();
+
+	function getCascadeShadowMap( ctx : h3d.scene.RenderContext ) : h3d.pass.CascadeShadowMap {
 		var light = Std.downcast(ctx.lightSystem?.shadowLight, h3d.scene.pbr.Light);
 		if ( light == null || !light.allocated )
-			return 0;
+			return null;
 		var csm = Std.downcast(light.shadows, h3d.pass.CascadeShadowMap);
-		if ( csm == null || !csm.enabled || csm.mode == h3d.pass.Shadows.RenderMode.None || csm.cascade > MAX_SHADOW_CASCADES )
-			return 0;
+		if ( csm == null || !csm.enabled || csm.mode == h3d.pass.Shadows.RenderMode.None )
+			return null;
 		csm.prepareCulling(ctx);
-		cascadeMap = csm;
-		cascadeCount = csm.cascade;
-		cascadeView.load(csm.getCullingView());
-		for ( i in 0...cascadeCount ) {
-			var minSize = csm.getCasterBounds(i, cascadeBounds);
-			cascadeMin[i].set(cascadeBounds.xMin, cascadeBounds.yMin, cascadeBounds.zMin, minSize);
-			cascadeMax[i].set(cascadeBounds.xMax, cascadeBounds.yMax, cascadeBounds.zMax, 0.0);
-		}
-		return cascadeCount;
+		return csm;
 	}
 
-	function getShadowSlot( ctx : h3d.scene.RenderContext, cascades : Int ) : Int {
-		var view = ctx.currentView;
-		if ( view.idx > cascades || cascadeMap == null || !cascadeMap.isCascadeView(view) )
-			return 0;
-		return view.idx;
+	function getViewSlot( view : h3d.scene.RenderContext.View, viewStart : Int, viewCount : Int ) : Int {
+		for ( i in 1...viewCount )
+			if ( viewKeys[viewStart + i] == view )
+				return i;
+		return 0;
 	}
 
 	public function hasSyncIDs() : Bool {
@@ -236,14 +263,18 @@ class Batcher extends h3d.scene.Object {
 				var batchID = getBatchID(fmt);
 				var batch = batches[batchID];
 
-				var subMeshID = batch.addModel(m);
 				var materialStart = materials.length;
+				var drawStart = draws.length;
 				var meshMaterials = m.getMeshMaterials();
 				for ( mat in meshMaterials )
 					materials.push(batch.addMaterial(mat, draws, renderer));
 
-				var meshInstance = new MeshInstance(m.getAbsPos() * invPos, batchID, subMeshID, materialStart, meshMaterials.length);
-				meshes.push(meshInstance);
+				if ( draws.length > drawStart ) {
+					var subMeshID = batch.addModel(m);
+					var meshInstance = new MeshInstance(m.getAbsPos() * invPos, batchID, subMeshID, materialStart, meshMaterials.length);
+					meshes.push(meshInstance);
+				} else
+					materials.resize(materialStart);
 			}
 		}
 
@@ -305,12 +336,208 @@ class Batcher extends h3d.scene.Object {
 		ctx.engine.driver.endEvent();
 	}
 
-	function emitGPU(ctx : h3d.scene.RenderContext) {
-		if ( emitEvent == null )
+	function prepareCulling( ctx : h3d.scene.RenderContext ) : Int @:privateAccess {
+		var hasShadow = false, hasCamera = false, needsFeedback = false;
+		var passCount = 0;
+		var threadGroupCount = 0;
+		for( b in batches ) {
+			for( p in b.passes ) {
+				if( p.totalInstanceCount == 0 )
+					continue;
+				p.uploadInstances();
+				passCount++;
+				threadGroupCount += (p.totalInstanceCount + 63) >> 6;
+				if( p.isShadowPass )
+					hasShadow = true;
+				else
+					hasCamera = true;
+				if( p.textureHandlePos.length > 0 && p.textureHandles != null )
+					needsFeedback = true;
+			}
+		}
+
+		var csm = hasShadow ? getCascadeShadowMap(ctx) : null;
+		var fb = needsFeedback ? ctx.getStreamingFeedback() : null;
+		var feedback = fb != null && fb.isActive();
+		var hzb = hzbCulling && hasCamera;
+
+		var viewCount = 0, viewPlaneCount = 0;
+		inline function addView( planeCount : Int, maxDistance : Float, minSize : Float, testCameraFrustum : Bool, testHzb : Bool, writeFeedback : Bool ) {
+			var pos = viewCount * VIEW_FMT.stride;
+			viewData.grow(pos + VIEW_FMT.stride);
+			viewData[pos++] = haxe.io.FPHelper.i32ToFloat(viewPlaneCount);
+			viewData[pos++] = haxe.io.FPHelper.i32ToFloat(planeCount);
+			viewData[pos++] = maxDistance;
+			viewData[pos++] = minSize;
+			viewData[pos++] = testCameraFrustum ? 1 : 0;
+			viewData[pos++] = testHzb ? 1 : 0;
+			viewData[pos++] = writeFeedback ? 1 : 0;
+			viewKeys[viewCount] = null;
+			return viewCount++;
+		}
+		inline function addViewPlane( nx : Float, ny : Float, nz : Float, d : Float ) {
+			var pos = viewPlaneCount++ * 4;
+			viewPlaneData.grow(pos + 4);
+			viewPlaneData[pos++] = nx;
+			viewPlaneData[pos++] = ny;
+			viewPlaneData[pos++] = nz;
+			viewPlaneData[pos++] = d;
+		}
+
+		var shadowDistance = shadowMaxDistance > 0.0 ? shadowMaxDistance : -1.0;
+		var cameraView = addView(0, -1.0, 0.0, true, hzb, true);
+		var shadowView = addView(0, shadowDistance, 0.0, shadowCameraFrustumCulling, false, csm == null);
+		if( csm != null ) {
+			var m = csm.getCullingView(), b = tmpBounds;
+			for( i in 0...csm.cascade ) {
+				var minSize = csm.getCasterBounds(i, b);
+				var view = addView(6, shadowDistance, minSize, shadowCameraFrustumCulling, false, true);
+				viewKeys[view] = csm.getView(i);
+				addViewPlane(m._11, m._21, m._31, b.xMin - m._41);
+				addViewPlane(-m._11, -m._21, -m._31, m._41 - b.xMax);
+				addViewPlane(m._12, m._22, m._32, b.yMin - m._42);
+				addViewPlane(-m._12, -m._22, -m._32, m._42 - b.yMax);
+				addViewPlane(m._13, m._23, m._33, b.zMin - m._43);
+				addViewPlane(-m._13, -m._23, -m._33, m._43 - b.zMax);
+			}
+		}
+
+		if( passLookupBytes == null || passLookupBytes.length < threadGroupCount << 2 )
+			passLookupBytes = haxe.io.Bytes.alloc(hxd.impl.Allocator.roundPOT(threadGroupCount) << 2);
+		if( passInfosBytes == null || passInfosBytes.length < passCount * PASS_INFOS_FMT.strideBytes )
+			passInfosBytes = haxe.io.Bytes.alloc(hxd.impl.Allocator.roundPOT(passCount) * PASS_INFOS_FMT.strideBytes);
+		static var handles : Array<h3d.BufferHandle> = [];
+		handles.resize(0);
+		inline function handleOf( b : h3d.Buffer ) {
+			var h = b.getHandle();
+			handles.push(h);
+			return h.handle;
+		}
+
+		var pos = 0, passIndex = 0, threadGroup = 0, commandCount = 0, countCount = 0, anyFeedback = false;
+		for( b in batches ) {
+			for( p in b.passes ) {
+				if( p.totalInstanceCount == 0 ) {
+					p.viewCommandCount = -1;
+					continue;
+				}
+				var count = p.totalInstanceCount;
+				var viewStart = p.isShadowPass ? shadowView : cameraView;
+				var passViews = p.isShadowPass ? viewCount - shadowView : shadowView - cameraView;
+				var handlePos = feedback ? p.getTextureHandlePos(fb) : null;
+				for( k in 0...(count + 63) >> 6 )
+					passLookupBytes.setInt32((threadGroup + k) << 2, passIndex);
+				passInfosBytes.setInt32(pos++ << 2, threadGroup);
+				passInfosBytes.setInt32(pos++ << 2, count);
+				passInfosBytes.setInt32(pos++ << 2, p.batchShader.paramsSize);
+				passInfosBytes.setInt32(pos++ << 2, p.modelViewPos);
+				passInfosBytes.setInt32(pos++ << 2, viewStart);
+				passInfosBytes.setInt32(pos++ << 2, passViews);
+				passInfosBytes.setInt32(pos++ << 2, commandCount);
+				passInfosBytes.setInt32(pos++ << 2, countCount);
+				passInfosBytes.setInt32(pos++ << 2, handleOf(p.primitive.gpuSubMeshInfos));
+				passInfosBytes.setInt32(pos++ << 2, handleOf(p.primitive.gpuLodInfos));
+				passInfosBytes.setInt32(pos++ << 2, handleOf(p.instancesData));
+				passInfosBytes.setInt32(pos++ << 2, handleOf(p.instancesInfos));
+				passInfosBytes.setInt32(pos++ << 2, handleOf(p.primitive.gpuSubPartInfos));
+				passInfosBytes.setInt32(pos++ << 2, handlePos == null ? 0 : handleOf(handlePos));
+				passInfosBytes.setInt32(pos++ << 2, handlePos == null ? 0 : p.textureHandlePos.length);
+				passInfosBytes.setInt32(pos++ << 2, 0);
+				passIndex++;
+				threadGroup += (count + 63) >> 6;
+				p.commandOffset = commandCount;
+				p.countOffset = countCount;
+				p.viewCommandCount = count;
+				p.viewStart = viewStart;
+				p.viewCount = passViews;
+				commandCount += passViews * count;
+				countCount += passViews;
+				if ( handlePos != null )
+					anyFeedback = true;
+			}
+		}
+		if( pos != passCount * PASS_INFOS_FMT.stride )
+			throw "assert";
+
+		reserveBuffers(threadGroupCount, passCount, viewCount, viewPlaneCount, commandCount, countCount);
+		passLookup.uploadBytes(passLookupBytes, 0, threadGroupCount);
+		passInfos.uploadBytes(passInfosBytes, 0, passCount);
+		views.uploadFloats(viewData, 0, viewCount);
+		viewPlanes.uploadFloats(viewPlaneData, 0, viewPlaneCount);
+		if( zeros == null || zeros.length < countCount << 2 )
+			zeros = haxe.io.Bytes.alloc(hxd.impl.Allocator.roundPOT(countCount) << 2);
+		counts.uploadBytes(zeros, 0, countCount);
+
+		var s = commandBuilder;
+		s.passLookup = passLookup;
+		s.passInfos = passInfos;
+		s.views = views;
+		s.viewPlanes = viewPlanes;
+		s.commandBuffer = commands;
+		s.countBuffer = counts;
+		s.IS_RELATIVE = isRelative;
+		s.worldMatrix = getAbsPos();
+		s.frustum = ctx.getCameraFrustumBuffer();
+		s.meshLodScale = ctx.meshLodScale;
+		s.ENABLE_HZB_CULLING = hzb;
+		if( hzb ) {
+			s.hzb = ctx.hzb;
+			s.hzbSize.set(ctx.hzb.width, ctx.hzb.height);
+		}
+		s.ENABLE_STREAMING_FEEDBACK = anyFeedback;
+		if( anyFeedback ) {
+			s.streamingFeedback = fb.getBuffer();
+			s.feedbackSize = fb.getSize();
+		}
+		ctx.selectBufferHandles(handles);
+		return threadGroupCount;
+	}
+
+	function reserveBuffers( threadGroupCount : Int, passCount : Int, viewCount : Int, planeCount : Int, commandCount : Int, countCount : Int ) {
+		var oversized = commands != null && hxd.Math.imax(commandCount, 64) * 2 < commands.vertices;
+		buffersOversizedFrames = oversized ? buffersOversizedFrames + 1 : 0;
+		if( buffersOversizedFrames > BUFFERS_SHRINK_FRAMES )
+			disposeBuffers();
+		var alloc = hxd.impl.Allocator.get();
+		inline function fit( b : h3d.Buffer, count : Int, format : hxd.BufferFormat, flags : hxd.impl.Allocator.BufferFlags ) {
+			if( b != null && b.vertices >= count )
+				return b;
+			if( b != null )
+				alloc.disposeBuffer(b);
+			return alloc.allocBuffer(hxd.impl.Allocator.roundPOT(hxd.Math.imax(count, 64)), format, flags);
+		}
+		passLookup = fit(passLookup, threadGroupCount, hxd.BufferFormat.INDEX32, Uniform);
+		passInfos = fit(passInfos, passCount, PASS_INFOS_FMT, Uniform);
+		views = fit(views, viewCount, VIEW_FMT, Uniform);
+		viewPlanes = fit(viewPlanes, planeCount, hxd.BufferFormat.VEC4_DATA, Uniform);
+		commands = fit(commands, commandCount, COMMAND_FMT, UniformReadWrite);
+		counts = fit(counts, countCount, hxd.BufferFormat.INDEX32, UniformReadWrite);
+	}
+
+	function disposeBuffers() {
+		var alloc = hxd.impl.Allocator.get();
+		inline function tryDispose(b : h3d.Buffer) { if( b != null ) alloc.disposeBuffer(b); }
+		tryDispose(passLookup);
+		tryDispose(passInfos);
+		tryDispose(views);
+		tryDispose(viewPlanes);
+		tryDispose(commands);
+		tryDispose(counts);
+		passLookup = passInfos = views = viewPlanes = commands = counts = null;
+		buffersOversizedFrames = 0;
+	}
+
+	function emitGPU( ctx : h3d.scene.RenderContext, threadGroupCount : Int ) {
+		if( emitEvent == null )
 			emitEvent = "Emit " + (name ?? "Batcher");
 		ctx.engine.driver.beginEvent(emitEvent);
-		for ( b in batches )
-			b.emitGPU(ctx);
+		var offset = 0;
+		while( offset < threadGroupCount ) {
+			var count = hxd.Math.imin(threadGroupCount - offset, 65535);
+			commandBuilder.threadGroupOffset = offset;
+			ctx.computeDispatch(commandBuilder, count, false);
+			offset += count;
+		}
 		ctx.engine.driver.endEvent();
 	}
 
@@ -319,7 +546,6 @@ class Batcher extends h3d.scene.Object {
 			return;
 		var maxInstanceCount = 0;
 		for ( b in batches ) {
-			b.uploadPrimitive(ctx);
 			if ( b.totalInstanceCount == 0 )
 				continue;
 			maxInstanceCount = hxd.Math.imax(b.totalInstanceCount, maxInstanceCount);
@@ -355,7 +581,8 @@ class Batcher extends h3d.scene.Object {
 			syncGPU(ctx);
 			ctx.memoryBarrier();
 		}
-		emitGPU(ctx);
+		var threadGroupCount = prepareCulling(ctx);
+		emitGPU(ctx, threadGroupCount);
 	}
 
 	override function draw(ctx : h3d.scene.RenderContext ) {
@@ -424,6 +651,7 @@ class Batcher extends h3d.scene.Object {
 		super.onRemove();
 		for ( b in batches)
 			b.dispose();
+		disposeBuffers();
 		if ( shouldDisposeLibrary )
 			library.dispose();
 		groups.resize(0);
@@ -604,7 +832,7 @@ private class Batch {
 		group.emitMesh(primitive, mesh.subMeshID, materials, draws, mesh.materialStart, mesh.materialCount, worldPosition, syncID);
 	}
 
-	public function uploadPrimitive(ctx : h3d.scene.RenderContext) {
+	function uploadPrimitive(ctx : h3d.scene.RenderContext) {
 		if ( primitive.gpuSubMeshInfos == null || primitive.gpuSubMeshInfos.isDisposed() ) {
 			primitive.alloc(ctx.engine);
 			if ( batcher.library.instancesOffset != null )
@@ -626,18 +854,11 @@ private class Batch {
 		}
 	}
 
-	public function emitGPU(ctx : h3d.scene.RenderContext) {
-		for ( i => p in passes ) {
-			if ( p.totalInstanceCount == 0 )
-				continue;
-			p.emitGPU(ctx);
-		}
-	}
-
 	public function emit( ctx : h3d.scene.RenderContext, batchID : Int ) {
 		if ( totalInstanceCount == 0 )
 			return;
 
+		uploadPrimitive(ctx);
 		for ( i => p in passes ) {
 			if ( p.totalInstanceCount == 0 )
 				continue;
@@ -727,9 +948,9 @@ private class GroupData {
 
 private class BatchCommandBuilder extends hxsl.Shader {
 	static var SRC = {
-		@const var ENABLE_FRUSTUM_CULLING : Bool;
-		@const var ENABLE_DISTANCE_CLIPPING : Bool;
+		@const var IS_RELATIVE : Bool;
 		@const var ENABLE_HZB_CULLING : Bool;
+		@const var ENABLE_STREAMING_FEEDBACK : Bool;
 
 		@global var camera : {
 			var position : Vec3;
@@ -739,70 +960,64 @@ private class BatchCommandBuilder extends hxsl.Shader {
 			var zFar : Float;
 		}
 
-		@param var instancesData : StorageBuffer<Vec4>;
-		@param var instanceStride : Int;
-		@param var modelViewOffset : Int;
-		@param var instancesInfos : StorageBuffer<Int>; // 1 elements => 0 : flags = subPartID(16 bits) + subMeshID(16 bits)
-		@param var subMeshInfos : StorageBuffer<Vec4>; // 2 elements => 0 : xyz : bounds center, w : lodStart, 1 : xyz : bounds half extents (bounding sphere radius = length), w : lodCount
-		@param var lodInfos : StorageBuffer<Float>; // x : screenRatio
-		@param var subPartInfos : StorageBuffer<Int>; // 2 elements => 0 : indexCount, 1 : indexStart
+		@param var passLookup : StorageBuffer<Int>;
+		@param var threadGroupOffset : Int;
+		@param var passInfos : StorageBuffer<{
+			firstThreadGroup : Int,
+			instanceCount : Int,
+			paramsSize : Int,
+			modelViewPos : Int,
+			viewStart : Int,
+			viewCount : Int,
+			commandOffset : Int,
+			countOffset : Int,
+			subMeshInfos : Int,
+			lodInfos : Int,
+			instancesData : Int,
+			instancesInfos : Int,
+			subPartInfos : Int,
+			textureHandlePos : Int,
+			textureHandleCount : Int,
+			padding : Float
+		}>;
+		@param var views : StorageBuffer<{
+			planeStart : Int,
+			planeCount : Int,
+			maxDistance : Float,
+			minSize : Float,
+			testCameraFrustum : Bool,
+			testHzb : Bool,
+			writeFeedback : Bool,
+			padding : Float
+		}>;
+		@param var viewPlanes : StorageBuffer<Vec4>;
 		@param var countBuffer : RWBuffer<Int>;
 		@param var commandBuffer : RWBuffer<Int>;
-		@param var instanceCount : Int;
 
-		@const var IS_RELATIVE : Bool;
 		@param var worldMatrix : Mat4;
-
 		@param var frustum : Buffer<Vec4, 6>;
-
-		@param var maxDistance : Float = -1;
 		@param var meshLodScale : Float = 1.0;
-
-		final subMeshInfosStride : Int = 2;
-		final subPartInfosStride : Int = 2;
-
-		final MAX_CASCADES : Int = 4;
-		@param var cascadeCount : Int;
-		@param var cascadeView : Mat4;
-		@param var cascadeMin : Array<Vec4, MAX_CASCADES>;
-		@param var cascadeMax : Array<Vec4, MAX_CASCADES>;
-		@param var commandCapacity : Int;
 
 		@param var hzb : Sampler2D;
 		@param var hzbSize : Vec2;
 
-		@const var ENABLE_STREAMING_FEEDBACK : Bool;
 		@param var streamingFeedback : RWBuffer<Int>;
 		@param var feedbackSize : Int;
-		@param var textureHandlePos : StorageBuffer<Int>;
-		@param var textureHandleCount : Int;
 
-		function writeStreamingFeedback( instanceID : Int ) {
-			var base = instanceID * instanceStride;
-			for ( i in 0...textureHandleCount ) {
-				var pos = textureHandlePos[i];
-				var v = instancesData[base + (pos >> 2)];
-				var c = pos & 3;
-				var f = c == 0 ? v.x : (c == 1 ? v.y : (c == 2 ? v.z : v.w));
-				var srv = floatBitsToInt(f);
-				if ( srv < feedbackSize && streamingFeedback[srv] == 0 )
-					streamingFeedback[srv] = 1;
-			}
-		}
+		var subMeshInfos : StorageBuffer<Float>; // 8 per sub mesh : bounds center, lodStart, bounds half extents, lodCount
+		var lodInfos : StorageBuffer<Float>; // min screen ratio
+		var instancesData : StorageBuffer<Float>;
+		var instancesInfos : StorageBuffer<Int>; // subMeshID(16 bits) + subPartID(16 bits)
+		var subPartInfos : StorageBuffer<Int>; // 2 per sub part : indexCount, indexStart
+		var textureHandlePos : StorageBuffer<Int>;
 
-		function insideOBB(pos : Vec3, extents : Vec3, min : Vec3, max : Vec3) : Bool {
-			return (pos.x + extents.x) > min.x && (pos.x - extents.x) < max.x &&
-					(pos.y + extents.y) > min.y && (pos.y - extents.y) < max.y &&
-					(pos.z + extents.z) > min.z && (pos.z - extents.z) < max.z;
-		}
-
-		function emitInstance(instanceID : Int, indexCount : Int, instanceCount : Int, startIndex : Int, startVertex : Int, baseInstance : Int ) {
-			var instancePos = instanceID * 5;
-			commandBuffer[instancePos + 0] = indexCount;
-			commandBuffer[instancePos + 1] = instanceCount;
-			commandBuffer[instancePos + 2] = startIndex;
-			commandBuffer[instancePos + 3] = startVertex;
-			commandBuffer[instancePos + 4] = baseInstance;
+		function loadMatrix( pos : Int ) : Mat4 {
+			return mat4(
+				vec4(instancesData[pos + 0], instancesData[pos + 1], instancesData[pos + 2], instancesData[pos + 3]),
+				vec4(instancesData[pos + 4], instancesData[pos + 5], instancesData[pos + 6], instancesData[pos + 7]),
+				vec4(instancesData[pos + 8], instancesData[pos + 9], instancesData[pos + 10], instancesData[pos + 11]),
+				vec4(instancesData[pos + 12], instancesData[pos + 13], instancesData[pos + 14], instancesData[pos + 15])
+			);
 		}
 
 		function computeScreenRatio( distToCam : Float, radius : Float ) : Float {
@@ -821,36 +1036,56 @@ private class BatchCommandBuilder extends hxsl.Shader {
 			return clamp(selectedMip, 0.0, log2(max(hzbSize.x, hzbSize.y)));
 		}
 
+		function emitCommand( commandID : Int, indexCount : Int, startIndex : Int, instanceID : Int ) {
+			var pos = commandID * 5;
+			commandBuffer[pos + 0] = indexCount;
+			commandBuffer[pos + 1] = 1;
+			commandBuffer[pos + 2] = startIndex;
+			commandBuffer[pos + 3] = 0;
+			commandBuffer[pos + 4] = instanceID;
+		}
+
+		function writeStreamingFeedback( handlePosBuffer : Int, handleCount : Int, paramsPos : Int ) {
+			if( handleCount > 0 ) {
+				resolveBuffer(handlePosBuffer, textureHandlePos);
+				for( i in 0...handleCount ) {
+					var srv = floatBitsToInt(instancesData[paramsPos + textureHandlePos[i]]);
+					if( srv < feedbackSize && streamingFeedback[srv] == 0 )
+						streamingFeedback[srv] = 1;
+				}
+			}
+		}
+
 		function main() {
 			setLayout(64, 1, 1);
-			var instanceID = computeVar.workGroup.x * 64 + computeVar.localInvocationIndex;
-			if ( instanceID >= instanceCount )
+			var threadGroup = computeVar.workGroup.x + threadGroupOffset;
+			var pass = passInfos[passLookup[threadGroup]];
+			var instanceID = (threadGroup - pass.firstThreadGroup) * 64 + computeVar.localInvocationIndex;
+			if ( instanceID >= pass.instanceCount )
 				return;
 
-			var modelViewPos = instanceID * instanceStride + modelViewOffset;
-			var modelView = mat4(
-				instancesData[modelViewPos + 0],
-				instancesData[modelViewPos + 1],
-				instancesData[modelViewPos + 2],
-				instancesData[modelViewPos + 3],
-			);
+			resolveBuffer(pass.subMeshInfos, subMeshInfos);
+			resolveBuffer(pass.lodInfos, lodInfos);
+			resolveBuffer(pass.instancesData, instancesData);
+			resolveBuffer(pass.instancesInfos, instancesInfos);
+			resolveBuffer(pass.subPartInfos, subPartInfos);
+
+			var paramsPos = instanceID * pass.paramsSize * 4;
+			var modelView = loadMatrix(paramsPos + pass.modelViewPos);
 			var scale = vec3(
 				length(vec3(modelView[0].x,modelView[1].x,modelView[2].x)),
 				length(vec3(modelView[0].y,modelView[1].y,modelView[2].y)),
 				length(vec3(modelView[0].z,modelView[1].z,modelView[2].z))
 			);
-
 			if ( dot(scale, scale) < 1e-12 )
 				return;
 
-			var flags : Int = instancesInfos[instanceID];
-			var subMeshID : Int = flags >> 16;
-
-			var subMeshPos = subMeshID * subMeshInfosStride;
-			var bbCenter = subMeshInfos[subMeshPos + 0].xyz;
-			var lodStart : Int = floatBitsToInt(subMeshInfos[subMeshPos + 0].w);
-			var bbHalfExtents = subMeshInfos[subMeshPos + 1].xyz;
-			var lodCount : Int = floatBitsToInt(subMeshInfos[subMeshPos + 1].w);
+			var infos = instancesInfos[instanceID];
+			var subMeshPos = (infos >> 16) * 8;
+			var bbCenter = vec3(subMeshInfos[subMeshPos + 0], subMeshInfos[subMeshPos + 1], subMeshInfos[subMeshPos + 2]);
+			var lodStart : Int = floatBitsToInt(subMeshInfos[subMeshPos + 3]);
+			var bbHalfExtents = vec3(subMeshInfos[subMeshPos + 4], subMeshInfos[subMeshPos + 5], subMeshInfos[subMeshPos + 6]);
+			var lodCount : Int = floatBitsToInt(subMeshInfos[subMeshPos + 7]);
 
 			var localCenter = vec4(bbCenter, 1.0);
 			var position = vec3(dot(modelView[0], localCenter), dot(modelView[1], localCenter), dot(modelView[2], localCenter));
@@ -877,61 +1112,7 @@ private class BatchCommandBuilder extends hxsl.Shader {
 					boxAxes[i] = boxAxes[i] * worldMatrix.mat3();
 			}
 
-			if ( ENABLE_FRUSTUM_CULLING ) {
-				@unroll for ( i  in 0...6 ) {
-					var plane = frustum[i];
-					var extent = abs(dot(plane.xyz, boxAxes[0])) + abs(dot(plane.xyz, boxAxes[1])) + abs(dot(plane.xyz, boxAxes[2]));
-				 	if ((dot(plane.xyz, position) - plane.w) < -extent)
-						return;
-				}
-			}
-
-			if ( ENABLE_HZB_CULLING ) {
-				var posView = vec4(position, 1.0) * camera.view;
-				var viewAxes = [ boxAxes[0] * camera.view.mat3(), boxAxes[1] * camera.view.mat3(), boxAxes[2] * camera.view.mat3() ];
-				var depthView = posView.z - (abs(viewAxes[0].z) + abs(viewAxes[1].z) + abs(viewAxes[2].z));
-				if ( depthView > camera.zNear ) {
-					var objDepthMin = (camera.zFar * (depthView - camera.zNear)) / (depthView * (camera.zFar - camera.zNear));
-
-					var cornerSigns = [
-						vec3(-1, -1, -1), vec3(1, -1, -1), vec3(-1, 1, -1), vec3(1, 1, -1),
-						vec3(-1, -1, 1), vec3(1, -1, 1), vec3(-1, 1, 1), vec3(1, 1, 1)
-					];
-					var uvMin = vec2(1e30);
-					var uvMax = vec2(-1e30);
-					@unroll for ( i in 0...8 ) {
-						var sign = cornerSigns[i];
-						var corner = posView.xyz + viewAxes[0] * sign.x + viewAxes[1] * sign.y + viewAxes[2] * sign.z;
-						var screenPos = vec4(corner, 1.0) * camera.proj;
-						var cornerUV = screenToUv(screenPos.xy / screenPos.w);
-						uvMin = min(uvMin, cornerUV);
-						uvMax = max(uvMax, cornerUV);
-					}
-
-					uvMin = saturate(uvMin);
-					uvMax = saturate(uvMax);
-					var mip = selectHzbMip(uvMin, uvMax);
-					var mipSize = max(vec2(1.0), floor(hzbSize / pow(vec2(2.0), vec2(mip))));
-
-					var aabbCornersUVSpace = [ uvMin, vec2(uvMax.x, uvMin.y), vec2(uvMin.x, uvMax.y), uvMax ];
-					var depth = 0.0;
-					@unroll for ( i in 0...4 ) {
-						var cornerPos = ivec2(clamp(aabbCornersUVSpace[i] * mipSize, vec2(0.0), mipSize - vec2(1.0)));
-						var cornerDepth = hzb.fetchLod(cornerPos, int(mip)).x;
-						depth = max(depth, cornerDepth);
-					}
-
-					if ( objDepthMin > depth )
-						return;
-				}
-			}
-
-			var toCam = camera.position - position.xyz;
-			var distToCam = length(toCam);
-			if ( ENABLE_DISTANCE_CLIPPING )
-				if ( distToCam > maxDistance )
-					return;
-
+			var distToCam = length(camera.position - position.xyz);
 			var screenRatio = computeScreenRatio(distToCam, boundingSphere);
 			var lodSelected : Int = 0;
 			for ( i in 0...lodCount ) {
@@ -940,37 +1121,83 @@ private class BatchCommandBuilder extends hxsl.Shader {
 					break;
 				lodSelected++;
 			}
-
 			if ( lodSelected >= lodCount )
 				return;
 
-			var subPartID : Int = flags & 0xFFFF;
-			var subPartPos = (subPartID + lodSelected) * subPartInfosStride;
+			var subPartPos = ((infos & 0xFFFF) + lodSelected) * 2;
 			var indexCount : Int = subPartInfos[subPartPos + 0];
 			var indexStart : Int = subPartInfos[subPartPos + 1];
 
-			if ( cascadeCount > 0 ) {
-				var posLs = position * cascadeView.mat3x4();
-				var lightRot = cascadeView.mat3();
-				var extentsLs = abs(boxAxes[0] * lightRot) + abs(boxAxes[1] * lightRot) + abs(boxAxes[2] * lightRot);
-				var dimension = 2.0 * max(extentsLs.x, max(extentsLs.y, extentsLs.z));
-				var inCascade = false;
-				@unroll for ( c in 0...MAX_CASCADES ) {
-					var cMin = cascadeMin[c];
-					var cMax = cascadeMax[c];
-					if ( c < cascadeCount && dimension >= cMin.w && insideOBB(posLs, extentsLs, cMin.xyz, cMax.xyz) ) {
-						var cascadeID = atomicAdd( countBuffer, c + 1, 1 );
-						emitInstance( (c + 1) * commandCapacity + cascadeID, indexCount, 1, indexStart, 0, instanceID );
-						inCascade = true;
+			var inCameraFrustum = true;
+			@unroll for( i in 0...6 ) {
+				var plane = frustum[i];
+				var extent = abs(dot(plane.xyz, boxAxes[0])) + abs(dot(plane.xyz, boxAxes[1])) + abs(dot(plane.xyz, boxAxes[2]));
+				if( (dot(plane.xyz, position) - plane.w) < -extent )
+					inCameraFrustum = false;
+			}
+
+			var feedback = false;
+			for( v in 0...pass.viewCount ) {
+				var view = views[pass.viewStart + v];
+				var visible = (!view.testCameraFrustum || inCameraFrustum) && (view.maxDistance <= 0.0 || distToCam <= view.maxDistance);
+				var maxExtent = 0.0;
+				for( p in 0...view.planeCount ) {
+					var plane = viewPlanes[view.planeStart + p];
+					var extent = abs(dot(plane.xyz, boxAxes[0])) + abs(dot(plane.xyz, boxAxes[1])) + abs(dot(plane.xyz, boxAxes[2]));
+					if( (dot(plane.xyz, position) - plane.w) < -extent )
+						visible = false;
+					maxExtent = max(maxExtent, extent);
+				}
+				if( 2.0 * maxExtent < view.minSize )
+					visible = false;
+				if( ENABLE_HZB_CULLING && visible && view.testHzb ) {
+					var posView = vec4(position, 1.0) * camera.view;
+					var viewAxes = [ boxAxes[0] * camera.view.mat3(), boxAxes[1] * camera.view.mat3(), boxAxes[2] * camera.view.mat3() ];
+					var depthView = posView.z - (abs(viewAxes[0].z) + abs(viewAxes[1].z) + abs(viewAxes[2].z));
+					if ( depthView > camera.zNear ) {
+						var objDepthMin = (camera.zFar * (depthView - camera.zNear)) / (depthView * (camera.zFar - camera.zNear));
+
+						var cornerSigns = [
+							vec3(-1, -1, -1), vec3(1, -1, -1), vec3(-1, 1, -1), vec3(1, 1, -1),
+							vec3(-1, -1, 1), vec3(1, -1, 1), vec3(-1, 1, 1), vec3(1, 1, 1)
+						];
+						var uvMin = vec2(1e30);
+						var uvMax = vec2(-1e30);
+						@unroll for ( i in 0...8 ) {
+							var sign = cornerSigns[i];
+							var corner = posView.xyz + viewAxes[0] * sign.x + viewAxes[1] * sign.y + viewAxes[2] * sign.z;
+							var screenPos = vec4(corner, 1.0) * camera.proj;
+							var cornerUV = screenToUv(screenPos.xy / screenPos.w);
+							uvMin = min(uvMin, cornerUV);
+							uvMax = max(uvMax, cornerUV);
+						}
+
+						uvMin = saturate(uvMin);
+						uvMax = saturate(uvMax);
+						var mip = selectHzbMip(uvMin, uvMax);
+						var mipSize = max(vec2(1.0), floor(hzbSize / pow(vec2(2.0), vec2(mip))));
+
+						var aabbCornersUVSpace = [ uvMin, vec2(uvMax.x, uvMin.y), vec2(uvMin.x, uvMax.y), uvMax ];
+						var depth = 0.0;
+						@unroll for ( i in 0...4 ) {
+							var cornerPos = ivec2(clamp(aabbCornersUVSpace[i] * mipSize, vec2(0.0), mipSize - vec2(1.0)));
+							var cornerDepth = hzb.fetchLod(cornerPos, int(mip)).x;
+							depth = max(depth, cornerDepth);
+						}
+
+						if ( objDepthMin > depth )
+							visible = false;
 					}
 				}
-				if ( ENABLE_STREAMING_FEEDBACK && inCascade )
-					writeStreamingFeedback(instanceID);
-			} else if ( ENABLE_STREAMING_FEEDBACK )
-				writeStreamingFeedback(instanceID);
-
-			var id = atomicAdd( countBuffer, 0, 1 );
-			emitInstance( id, indexCount, 1, indexStart, 0, instanceID );
+				if( visible ) {
+					var slot = atomicAdd(countBuffer, pass.countOffset + v, 1);
+					emitCommand(pass.commandOffset + v * pass.instanceCount + slot, indexCount, indexStart, instanceID);
+					if( view.writeFeedback )
+						feedback = true;
+				}
+			}
+			if( ENABLE_STREAMING_FEEDBACK && feedback )
+				writeStreamingFeedback(pass.textureHandlePos, pass.textureHandleCount, paramsPos);
 		}
 	}
 }
@@ -979,7 +1206,6 @@ private class BatchCommandBuilder extends hxsl.Shader {
 private class BatchPass {
 	static var shaderPerInstCache : Map<Int, Array<String>> = [];
 
-	static final INDIRECT_DRAW_ARGUMENTS_FMT = hxd.BufferFormat.make([{ name : "", type : DVec4 }, { name : "", type : DFloat }]);
 	static final PASS_INSTANCES_INFOS_FMT = hxd.BufferFormat.make([{ name : "flags", type : DFloat }]); // flags = subPartID(16 bits) + subMeshID(16 bits)
 
 	static final modelViewID = hxsl.Globals.allocID("global.modelView");
@@ -992,7 +1218,6 @@ private class BatchPass {
 	public var shaders : Array<hxsl.Shader>;
 	var batcher : Batcher;
 	var isShadowPass = false;
-	var modelViewOffset : Int;
 	var modelViewPos : Int = -1;
 	var modelViewInversePos : Int = -1;
 	var previousModelViewPos : Int = -1;
@@ -1007,13 +1232,11 @@ private class BatchPass {
 	var instancesFormat : hxd.BufferFormat;
 	var syncIDs : h3d.Buffer;
 
-	var command : h3d.impl.InstanceBuffer;
-	var commandBuffer : h3d.Buffer;
-	var commandCapacity = 0;
-	var commandSlots = 0;
-	var emittedCascades = 0;
-	var countBuffer : h3d.GPUCounter;
-	var builderShader = new BatchCommandBuilder();
+	var commandOffset = 0;
+	var countOffset = 0;
+	var viewCommandCount = -1;
+	var viewStart = 0;
+	var viewCount = 0;
 
 	var bufferHandles : Array<h3d.BufferHandle>;
 	var textureHandles : Array<h3d.mat.TextureHandle>;
@@ -1089,10 +1312,9 @@ private class BatchPass {
 		while ( p != null ) {
 			var g = p.perObjectGlobal;
 			if ( g != null ) {
-				if ( g.gid == modelViewID ) {
-					modelViewOffset = p.pos >> 2;
+				if ( g.gid == modelViewID )
 					modelViewPos = p.pos;
-				} else if ( g.gid == modelViewInverseID )
+				else if ( g.gid == modelViewInverseID )
 					modelViewInversePos = p.pos;
 				else if ( g.gid == previousModelViewID )
 					previousModelViewPos = p.pos;
@@ -1273,92 +1495,20 @@ private class BatchPass {
 		}
 	}
 
-	function checkCommandBuffer( slots : Int ) {
-		if ( commandBuffer != null && commandCapacity >= totalInstanceCount && commandSlots >= slots )
-			return;
-		var alloc = hxd.impl.Allocator.get();
-		if ( commandBuffer != null )
-			alloc.disposeBuffer(commandBuffer);
-		var prevSlots = commandSlots;
-		commandCapacity = hxd.Math.imax(commandCapacity, hxd.impl.Allocator.roundPOT(totalInstanceCount));
-		commandSlots = hxd.Math.imax(commandSlots, slots);
-		commandBuffer = alloc.allocBuffer( commandCapacity * commandSlots, INDIRECT_DRAW_ARGUMENTS_FMT, UniformReadWrite );
-		if ( command == null )
-			command = new h3d.impl.InstanceBuffer();
-		@:privateAccess command.data = commandBuffer.vbuf;
-		if ( countBuffer == null || prevSlots != commandSlots ) {
-			countBuffer?.dispose();
-			countBuffer = new GPUCounter(commandSlots);
-			@:privateAccess command.countBuffer = countBuffer.buffer.vbuf;
-		}
-	}
-
 	public function syncGPU(ctx : h3d.scene.RenderContext) {
 		uploadInstances();
 		var s = batcher.syncShader;
 		s.instancesData = instancesData;
 		s.instanceStride = batchShader.paramsSize;
-		s.modelViewOffset = modelViewOffset;
+		s.modelViewOffset = modelViewPos >> 2;
 		s.instanceCount = totalInstanceCount;
 		s.syncIDs = syncIDs;
 		ctx.computeDispatch(cast s, hxd.Math.ceil(totalInstanceCount/64.0), false);
 	}
 
-	public function emitGPU(ctx : h3d.scene.RenderContext) {
-		uploadInstances();
-		var cascades = isShadowPass ? batcher.prepareCascades(ctx) : 0;
-		checkCommandBuffer(cascades + 1);
-		emittedCascades = cascades;
-		builderShader.instancesData = instancesData;
-		builderShader.instanceStride = batchShader.paramsSize;
-		builderShader.modelViewOffset = modelViewOffset;
-		builderShader.instancesInfos = instancesInfos;
-		builderShader.subMeshInfos = primitive.gpuSubMeshInfos;
-		builderShader.lodInfos = primitive.gpuLodInfos;
-		builderShader.subPartInfos = primitive.gpuSubPartInfos;
-		builderShader.instanceCount = totalInstanceCount;
-		builderShader.commandBuffer = commandBuffer;
-		builderShader.countBuffer = countBuffer.buffer;
-		builderShader.commandCapacity = commandCapacity;
-		builderShader.IS_RELATIVE = batcher.isRelative;
-		builderShader.worldMatrix = batcher.getAbsPos();
-
-		builderShader.frustum = ctx.getCameraFrustumBuffer();
-
-		builderShader.cascadeCount = cascades;
-		builderShader.cascadeView = batcher.cascadeView;
-		builderShader.cascadeMin = batcher.cascadeMin;
-		builderShader.cascadeMax = batcher.cascadeMax;
-
-		if ( isShadowPass ) {
-			builderShader.ENABLE_FRUSTUM_CULLING = batcher.shadowCameraFrustumCulling;
-			builderShader.ENABLE_HZB_CULLING = false;
-			builderShader.ENABLE_DISTANCE_CLIPPING = batcher.shadowMaxDistance > 0.0;
-			builderShader.maxDistance = batcher.shadowMaxDistance;
-		} else {
-			builderShader.ENABLE_FRUSTUM_CULLING = true;
-			builderShader.ENABLE_DISTANCE_CLIPPING = false;
-			if ( batcher.hzbCulling ) {
-				builderShader.ENABLE_HZB_CULLING = true;
-				builderShader.hzb = ctx.hzb;
-				builderShader.hzbSize.set(ctx.hzb.width, ctx.hzb.height);
-			} else {
-				builderShader.ENABLE_HZB_CULLING = false;
-			}
-		}
-
-		builderShader.meshLodScale = ctx.meshLodScale;
-		setupStreamingFeedback(ctx);
-		countBuffer.reset();
-		ctx.computeDispatch(builderShader, hxd.Math.ceil(totalInstanceCount/64.0), false);
-	}
-
-	function setupStreamingFeedback( ctx : h3d.scene.RenderContext ) {
-		var fb = textureHandlePos.length > 0 && textureHandles != null ? ctx.getStreamingFeedback() : null;
-		if ( fb == null || !fb.isActive() ) {
-			builderShader.ENABLE_STREAMING_FEEDBACK = false;
-			return;
-		}
+	function getTextureHandlePos( fb : StreamingFeedback ) {
+		if( textureHandlePos.length == 0 || textureHandles == null )
+			return null;
 		if ( textureHandlePosBuffer == null ) {
 			var bytes = haxe.io.Bytes.alloc(textureHandlePos.length << 2);
 			for ( i in 0...textureHandlePos.length )
@@ -1366,15 +1516,13 @@ private class BatchPass {
 			textureHandlePosBuffer = new h3d.Buffer(textureHandlePos.length, hxd.BufferFormat.INDEX32, [UniformBuffer]);
 			textureHandlePosBuffer.uploadBytes(bytes, 0, textureHandlePos.length);
 		}
-		builderShader.ENABLE_STREAMING_FEEDBACK = true;
-		builderShader.streamingFeedback = fb.getBuffer();
-		builderShader.feedbackSize = fb.getSize();
-		builderShader.textureHandlePos = textureHandlePosBuffer;
-		builderShader.textureHandleCount = textureHandlePos.length;
 		fb.track(textureHandles);
+		return textureHandlePosBuffer;
 	}
 
 	public function draw( ctx : h3d.scene.RenderContext ) {
+		if( viewCommandCount < 0 )
+			return;
 		var fb = ctx.streamingFeedback;
 		if ( textureHandles != null )
 			ctx.selectTextureHandles( textureHandles, fb == null || !fb.isActive() );
@@ -1382,11 +1530,14 @@ private class BatchPass {
 			ctx.selectBufferHandles( bufferHandles );
 		var engine = ctx.engine;
 		@:privateAccess engine.driver.selectMultiBuffers(primitive.formats, primitive.buffers);
-		var slot = isShadowPass ? batcher.getShadowSlot(ctx, emittedCascades) : 0;
+		var slot = batcher.getViewSlot(ctx.currentView, viewStart, viewCount);
+		var command = batcher.command;
 		@:privateAccess {
-			command.commandCount = totalInstanceCount;
-			command.offset = slot * commandCapacity;
-			command.countOffset = slot;
+			command.data = batcher.commands.vbuf;
+			command.countBuffer = batcher.counts.vbuf;
+			command.commandCount = viewCommandCount;
+			command.offset = commandOffset + slot * viewCommandCount;
+			command.countOffset = countOffset + slot;
 		}
 		engine.renderInstanced(primitive.indexes, command);
 	}
@@ -1401,22 +1552,13 @@ private class BatchPass {
 			alloc.disposeBuffer(instancesInfos);
 			instancesInfos = null;
 		}
-		if ( commandBuffer != null ) {
-			alloc.disposeBuffer(commandBuffer);
-			commandBuffer = null;
-		}
-		commandCapacity = 0;
-		commandSlots = 0;
-		emittedCascades = 0;
 		if( syncIDs != null ) {
 			alloc.disposeBuffer(syncIDs);
 			syncIDs = null;
 		}
-		countBuffer?.dispose();
-		countBuffer = null;
+		viewCommandCount = -1;
 		textureHandlePosBuffer?.dispose();
 		textureHandlePosBuffer = null;
-		command = null;
 	}
 }
 
