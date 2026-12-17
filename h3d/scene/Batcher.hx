@@ -99,6 +99,7 @@ class BatchGroup {
 
 @:allow(h3d.scene.Batch, h3d.scene.BatchPass)
 class Batcher extends h3d.scene.Object {
+	public static var renderDisabled = false;
 	public var shadowMaxDistance = -1.0;
 	public var shadowCameraFrustumCulling = false; // Aggressive culling inside Shadow passes, using player camera frustum
 	public var hzbCulling = false;
@@ -314,6 +315,8 @@ class Batcher extends h3d.scene.Object {
 	}
 
 	override function emit( ctx : h3d.scene.RenderContext ) {
+		if ( renderDisabled )
+			return;
 		var maxInstanceCount = 0;
 		for ( b in batches ) {
 			b.uploadPrimitive(ctx);
