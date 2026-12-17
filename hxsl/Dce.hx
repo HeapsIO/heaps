@@ -108,11 +108,6 @@ class Dce {
 				if( v.keep != 0 )
 					markRec(v, v.keep);
 
-			while( inputs.length > 1 && inputs[inputs.length - 1].used == 0 )
-				inputs.pop();
-			for( v in inputs )
-				markRec(v, 15);
-
 			outExprs = [];
 			for( s in shaders ) {
 				for( f in s.funs )
@@ -131,9 +126,19 @@ class Dce {
 				f.expr = outExprs.shift();
 		}
 
+		if( inputs.length > 0 ) {
+			var anyUsed = false;
+			for( v in inputs )
+				if( v.used != 0 ) {
+					anyUsed = true;
+					break;
+				}
+			if( !anyUsed )
+				markRec(inputs[0], 15);
+		}
+
 		for( v in used ) {
 			if( v.used != 0 ) continue;
-			if( v.v.kind == VarKind.Input) continue;
 			for( s in shaders )
 				s.vars.remove(v.v);
 		}
