@@ -16,9 +16,7 @@ class ObjectInstance {
 
 @:allow(h3d.scene.Batcher)
 class BatchLibrary {
-	static final BATCH_START_FMT = hxd.BufferFormat.make([{ name : "Batch_Start", type : DFloat }]);
 	var primitives : Array<h3d.prim.BatchPrimitive> = [];
-	var instancesOffset : h3d.Buffer;
 	var maxUploadSize : Int;
 	var isDynamic : Bool = true;
 
@@ -50,24 +48,6 @@ class BatchLibrary {
 		for ( p in primitives )
 			p.dispose();
 		primitives.resize(0);
-		instancesOffset?.dispose();
-	}
-
-	public function checkOffsetBuffer( instanceCount : Int ) {
-		if ( instancesOffset == null || instancesOffset.vertices < instanceCount || instancesOffset.isDisposed() ) {
-			if ( instancesOffset != null ) {
-				instancesOffset.dispose();
-				for ( p in primitives )
-					p.removeBuffer(instancesOffset);
-			}
-			var tmp = haxe.io.Bytes.alloc(4 * instanceCount);
-			for ( i in 0...instanceCount )
-				tmp.setFloat(i<<2, i);
-			instancesOffset = new h3d.Buffer(instanceCount, BATCH_START_FMT);
-			instancesOffset.uploadBytes(tmp, 0, instanceCount);
-			for ( p in primitives )
-				p.addBuffer(instancesOffset);
-		}
 	}
 }
 
@@ -340,6 +320,7 @@ class Batcher extends h3d.scene.Object {
 		var hasShadow = false, hasCamera = false, needsFeedback = false;
 		var passCount = 0;
 		var threadGroupCount = 0;
+		var maxInstanceCount = 0;
 		for( b in batches ) {
 			for( p in b.passes ) {
 				if( p.totalInstanceCount == 0 )
@@ -353,8 +334,13 @@ class Batcher extends h3d.scene.Object {
 					hasCamera = true;
 				if( p.textureHandlePos.length > 0 && p.textureHandles != null )
 					needsFeedback = true;
+				maxInstanceCount = hxd.Math.imax(p.totalInstanceCount, maxInstanceCount);
 			}
 		}
+		var starts = ctx.engine.mem.getInstanceStarts(maxInstanceCount);
+		for( b in batches )
+			if( b.totalInstanceCount > 0 )
+				b.updateDrawBuffers(starts);
 
 		var csm = hasShadow ? getCascadeShadowMap(ctx) : null;
 		var fb = needsFeedback ? ctx.getStreamingFeedback() : null;
@@ -548,11 +534,14 @@ class Batcher extends h3d.scene.Object {
 		for ( b in batches ) {
 			if ( b.totalInstanceCount == 0 )
 				continue;
-			maxInstanceCount = hxd.Math.imax(b.totalInstanceCount, maxInstanceCount);
+			b.uploadPrimitive(ctx);
+			for ( p in @:privateAccess b.passes )
+				maxInstanceCount = hxd.Math.imax(p.totalInstanceCount, maxInstanceCount);
 		}
 
 		if ( maxInstanceCount == 0 )
 			return;
+		ctx.engine.mem.getInstanceStarts(maxInstanceCount);
 
 		if ( isRelative ) {
 			if ( applyTransformShader == null ) {
@@ -758,6 +747,8 @@ private class Batch {
 	public var needLogicNormal : Bool = false;
 	var passes : Array<BatchPass> = [];
 	var groups : Array<GroupData> = [];
+	var drawBuffers : Array<h3d.Buffer> = [];
+	var drawFormats : hxd.BufferFormat.MultiFormat;
 
 	public function new( b : Batcher, prim : h3d.prim.BatchPrimitive ) {
 		batcher = b;
@@ -832,12 +823,9 @@ private class Batch {
 		group.emitMesh(primitive, mesh.subMeshID, materials, draws, mesh.materialStart, mesh.materialCount, worldPosition, syncID);
 	}
 
-	function uploadPrimitive(ctx : h3d.scene.RenderContext) {
-		if ( primitive.gpuSubMeshInfos == null || primitive.gpuSubMeshInfos.isDisposed() ) {
+	public function uploadPrimitive(ctx : h3d.scene.RenderContext) {
+		if ( primitive.gpuSubMeshInfos == null || primitive.gpuSubMeshInfos.isDisposed() )
 			primitive.alloc(ctx.engine);
-			if ( batcher.library.instancesOffset != null )
-				primitive.addBuffer(batcher.library.instancesOffset);
-		}
 		if ( needLogicNormal )
 			primitive.addLogicNormal();
 	}
@@ -858,17 +846,27 @@ private class Batch {
 		if ( totalInstanceCount == 0 )
 			return;
 
-		uploadPrimitive(ctx);
 		for ( i => p in passes ) {
 			if ( p.totalInstanceCount == 0 )
 				continue;
 			ctx.emitPass(p.pass, batcher).index = i << 16 | batchID;
-			batcher.library.checkOffsetBuffer(p.totalInstanceCount);
 		}
 	}
 
+	public function updateDrawBuffers( starts : h3d.Buffer ) @:privateAccess {
+		var streams = primitive.buffers;
+		var streamCount = streams == null ? 1 : streams.length;
+		var dirty = drawBuffers.length != streamCount + 1 || drawBuffers[0] != starts;
+		for ( i in 0...streamCount )
+			dirty = dirty || drawBuffers[i + 1] != (streams == null ? primitive.buffer : streams[i]);
+		if ( !dirty )
+			return;
+		drawBuffers = streams == null ? [starts, primitive.buffer] : [starts].concat(streams);
+		drawFormats = hxd.BufferFormat.MultiFormat.make([for ( b in drawBuffers ) b.format]);
+	}
+
 	public function draw( ctx : h3d.scene.RenderContext ) {
-		passes[ctx.drawPass.index >> 16].draw(ctx);
+		passes[ctx.drawPass.index >> 16].draw(ctx, drawFormats, drawBuffers);
 	}
 
 	public function dispose() {
@@ -1520,7 +1518,7 @@ private class BatchPass {
 		return textureHandlePosBuffer;
 	}
 
-	public function draw( ctx : h3d.scene.RenderContext ) {
+	public function draw( ctx : h3d.scene.RenderContext, formats : hxd.BufferFormat.MultiFormat, buffers : Array<h3d.Buffer> ) {
 		if( viewCommandCount < 0 )
 			return;
 		var fb = ctx.streamingFeedback;
@@ -1529,7 +1527,7 @@ private class BatchPass {
 		if ( bufferHandles != null )
 			ctx.selectBufferHandles( bufferHandles );
 		var engine = ctx.engine;
-		@:privateAccess engine.driver.selectMultiBuffers(primitive.formats, primitive.buffers);
+		@:privateAccess engine.driver.selectMultiBuffers(formats, buffers);
 		var slot = batcher.getViewSlot(ctx.currentView, viewStart, viewCount);
 		var command = batcher.command;
 		@:privateAccess {
