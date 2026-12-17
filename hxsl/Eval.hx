@@ -50,7 +50,7 @@ class Eval {
 		if( v.qualifiers != null ) v2.qualifiers = v.qualifiers.copy();
 		varMap.set(v, v2);
 		varMap.set(v2, v2); // make it safe to have multiple eval
-		if (isLocal)
+		if( isLocal && v.kind == Local )
 			mapped.push(v);
 		switch( v2.type ) {
 		case TStruct(vl):
