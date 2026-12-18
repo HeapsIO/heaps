@@ -130,7 +130,7 @@ class Blur extends ScreenFx<h3d.shader.Blur> {
 
 		var isCube = src.flags.has(Cube);
 		var faceCount = isCube ? 6 : 1;
-		var tmp = ctx.textures.allocTarget(src.name+"BlurTmp", src.width, src.height, false, src.format, isCube ? [Cube] : null);
+		var tmp = ctx.textures.allocTransientTarget(src.name+"BlurTmp", src.width, src.height, false, src.format, isCube ? [Cube] : null);
 
 		shader.Quality = values.length;
 		shader.values = values;
@@ -169,6 +169,7 @@ class Blur extends ScreenFx<h3d.shader.Blur> {
 			engine.popTarget();
 		}
 		pass.setBlendMode(None);
+		ctx.textures.releaseTransientTarget(tmp);
 	}
 
 }

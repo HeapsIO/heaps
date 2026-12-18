@@ -113,7 +113,8 @@ class ProjectedShadowMap extends Shadows {
 
 		var computingStatic = ctx.computingStatic || updateStatic;
 
-		var texture = ctx.textures.allocTarget(targetName(), size, size, false, Depth32);
+		var copied = computingStatic || blur.radius > 0;
+		var texture = copied ? ctx.textures.allocTransientTarget(targetName(), size, size, false, Depth32) : ctx.textures.allocTarget(targetName(), size, size, false, Depth32);
 		texture.filter = Nearest;
 		ctx.engine.pushDepth(texture);
 		ctx.engine.clear(null, 1);
@@ -123,9 +124,10 @@ class ProjectedShadowMap extends Shadows {
 		ctx.setCurrentView(prevCurrentView);
 		ctx.engine.popTarget();
 
-		if( computingStatic || blur.radius > 0 ) {
+		if( copied ) {
 			var tmp = computingStatic ? createStaticTexture() : ctx.textures.allocTarget(targetName() + "Float", size, size, false, format);
 			h3d.pass.Copy.run(texture, tmp);
+			ctx.textures.releaseTransientTarget(texture);
 			texture = tmp;
 		}
 

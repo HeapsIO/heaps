@@ -170,7 +170,8 @@ class CubeShadowMap extends Shadows {
 
 		var texture = computingStatic ? createStaticTexture() : ctx.textures.allocTarget("pointShadowMap", size, size, false, format, [Cube]);
 		// For depth test only, shared between faces.
-		texture.depthBuffer = ctx.textures.allocTarget("pointShadowDepth", size, size, false, Depth32);
+		var depth = ctx.textures.allocTransientTarget("pointShadowDepth", size, size, false, Depth32);
+		texture.depthBuffer = depth;
 
 		var prevFar = @:privateAccess ctx.cameraFar;
 		var prevPos = @:privateAccess ctx.cameraPos;
@@ -218,6 +219,8 @@ class CubeShadowMap extends Shadows {
 		@:privateAccess ctx.cameraView = prevView;
 		@:privateAccess ctx.cameraProj = prevProj;
 		@:privateAccess ctx.cameraViewProj = prevViewProj;
+		texture.depthBuffer = null;
+		ctx.textures.releaseTransientTarget(depth);
 
 		// Blur is applied even if there's no shadows - TO DO : remove the useless blur pass
 		if( blur.radius > 0 )
