@@ -139,6 +139,14 @@ class Renderer extends hxd.impl.AnyProps {
 		return ctx.textures.allocTarget(name, Math.round(ctx.renderResolutionWidth * size), Math.round(ctx.renderResolutionHeight * size), depth, format, flags, layers);
 	}
 
+	inline function allocTransientTarget( name : String, depth = true, size = 1., ?format, ?flags : Array<h3d.mat.Data.TextureFlags>, layers = 1 ) {
+		return ctx.textures.allocTransientTarget(name, Math.round(ctx.renderResolutionWidth * size), Math.round(ctx.renderResolutionHeight * size), depth, format, flags, layers);
+	}
+
+	inline function releaseTransientTarget( t : h3d.mat.Texture ) {
+		ctx.textures.releaseTransientTarget(t);
+	}
+
 	function copy( from, to, ?blend ) {
 		h3d.pass.Copy.run(from, to, blend);
 	}
