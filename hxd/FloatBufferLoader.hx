@@ -57,7 +57,7 @@ class FloatBufferLoader {
 
 	public inline function loadInt(v : Int) {
 		#if js
-		viewInt[pos] = v;
+		viewInt[pos++] = v;
 		#else
 		buf[pos++] = haxe.io.FPHelper.i32ToFloat(v);
 		#end
