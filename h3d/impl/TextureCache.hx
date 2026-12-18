@@ -4,6 +4,7 @@ class TextureCache {
 	static var checkFlags : Int = -1;
 	var cache : Array<h3d.mat.Texture>;
 	var position : Int = 0;
+	var extraStart : Int = -1;
 	var defaultDepthBuffer : h3d.mat.Texture;
 	public var defaultFormat : hxd.PixelFormat;
 
@@ -36,7 +37,22 @@ class TextureCache {
 		cache[index] = t;
 	}
 
+	public function beginExtra() {
+		if( extraStart >= 0 ) throw "Extra pass already started";
+		extraStart = position;
+	}
+
+	public function endExtra() {
+		if( extraStart < 0 ) throw "No extra pass started";
+		position = extraStart;
+		extraStart = -1;
+	}
+
 	public function begin() {
+		if( extraStart >= 0 ) {
+			position = extraStart;
+			return;
+		}
 		// dispose extra textures we didn't use in previous run
 		while( cache.length > position ) {
 			var t = cache.pop();

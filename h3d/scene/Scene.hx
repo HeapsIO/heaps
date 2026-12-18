@@ -482,7 +482,9 @@ class Scene extends Object implements h3d.IDrawable implements hxd.SceneEvents.I
 		var old = ctx.elapsedTime;
 		ctx.elapsedTime = 0;
 		ctx.computingStatic = true;
+		ctx.beginExtraPass();
 		render(h3d.Engine.getCurrent());
+		ctx.endExtraPass();
 		ctx.computingStatic = false;
 		ctx.elapsedTime = old;
 	}
