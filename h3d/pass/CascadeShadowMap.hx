@@ -22,9 +22,6 @@ class CascadeShadowMap extends Shadows {
 	var tmpCorners : Array<h3d.Vector> = [for (i in 0...8) new h3d.Vector()];
 	var tmpFrustum = new h3d.col.Frustum();
 	var casterBounds = new h3d.col.Bounds();
-	var cullingView = new h3d.Matrix();
-	var cullingFrame = -1;
-	var views : Array<h3d.scene.RenderContext.View> = [];
 
 	public var cascadeViewProj = new h3d.Matrix();
 	public var params : Array<CascadeParams> = [];
@@ -41,6 +38,7 @@ class CascadeShadowMap extends Shadows {
 		if ( v == cascade && lightCameras.length == v )
 			return cascade;
 		cascade = v;
+		cameraFrame = -1;
 		cullingFrame = -1;
 		lightCameras = [];
 		for ( i in 0...cascade )
@@ -320,7 +318,7 @@ class CascadeShadowMap extends Shadows {
 		return getCascadeViewProj(currentCascadeIndex);
 	}
 
-	function updateCascades() {
+	override function updateCamera() {
 		var slight = light == null ? ctx.lightSystem.shadowLight : light;
 		var ldir = slight == null ? null : @:privateAccess slight.getShadowDirection();
 		if( ldir == null )
@@ -343,40 +341,23 @@ class CascadeShadowMap extends Shadows {
 		lightCamera.update();
 
 		casterBounds.load(lightCamera.orthoBounds);
-		cullingView.load(lightCamera.mcam);
-		cullingFrame = ctx.frame;
+	}
+
+	override function updateCullingViews() {
+		for( i in 0...cascade ) {
+			lightCamera.orthoBounds.load(lightCameras[i].orthoBounds);
+			lightCamera.orthoBounds.zMin = casterBounds.zMin;
+			lightCamera.update();
+			addCullingView(getView(i), lightCamera.m, i == 0 ? 0.0 : getMinCasterSize(i));
+		}
+		lightCamera.orthoBounds.load(casterBounds);
+		lightCamera.update();
 	}
 
 	function getMinCasterSize( i : Int ) {
 		var b = lightCameras[i].orthoBounds;
 		var dimension = Math.max(b.xMax - b.xMin, b.yMax - b.yMin);
 		return ( dimension * hxd.Math.clamp(minPixelSize, 0, size) ) / size;
-	}
-
-	public function prepareCulling( ctx : h3d.scene.RenderContext ) {
-		setContext(ctx);
-		if( cullingFrame != ctx.frame )
-			updateCascades();
-	}
-
-	public function getCullingView() : h3d.Matrix {
-		return cullingView;
-	}
-
-	public function getCasterBounds( i : Int, bounds : h3d.col.Bounds ) : Float {
-		bounds.load(lightCameras[i].orthoBounds);
-		bounds.zMin = casterBounds.zMin;
-		return i == 0 ? 0.0 : getMinCasterSize(i);
-	}
-
-	public function getView( i : Int ) : h3d.scene.RenderContext.View {
-		var view = views[i];
-		if( view == null ) {
-			view = new h3d.scene.RenderContext.View(i + 1);
-			views[i] = view;
-		}
-		view.frustum = lightCamera.frustum;
-		return view;
 	}
 
 	public dynamic function customCullPasses(passes : h3d.pass.PassList, frustum : h3d.col.Frustum, i : Int, minSize : Float) {
@@ -401,7 +382,7 @@ class CascadeShadowMap extends Shadows {
 			return;
 
 		var prevView = ctx.currentView;
-		updateCascades();
+		syncCamera();
 
 		cullPasses(passes, function(col) return col.inFrustum(lightCamera.frustum));
 		var p = passes.save();

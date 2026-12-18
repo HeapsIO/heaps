@@ -21,6 +21,10 @@ class Shadows extends Output {
 	var staticTexture : h3d.mat.Texture;
 	var light : h3d.scene.Light;
 	var updateStatic : Bool = false;
+	var views : Array<h3d.scene.RenderContext.View> = [];
+	var cameraFrame = -1;
+	var cullingFrame = -1;
+	public var cullingViews(default, null) : Array<h3d.scene.RenderContext.View> = [];
 	public var enabled(default,set) : Bool = true;
 	public var mode(default,set) : RenderMode = None;
 	public var size(default,set) : Int = 1024;
@@ -117,6 +121,53 @@ class Shadows extends Output {
 		updateStatic = hasStaticShadow();
 	}
 
+	public function getDrawnPasses() : RenderMode {
+		if( !enabled )
+			return None;
+		if( ctx.computingStatic || updateStatic )
+			return hasStaticShadow() ? Static : None;
+		return mode == Static ? None : mode;
+	}
+
+	public function getView( i : Int ) : h3d.scene.RenderContext.View {
+		var view = views[i];
+		if( view == null ) {
+			view = new h3d.scene.RenderContext.View(i + 1);
+			view.frustum = new h3d.col.Frustum();
+			views[i] = view;
+		}
+		return view;
+	}
+
+	public function prepareCulling() {
+		syncCamera();
+		if( cullingFrame == ctx.frame )
+			return;
+		cullingFrame = ctx.frame;
+		cullingViews.resize(0);
+		updateCullingViews();
+	}
+
+	function syncCamera() {
+		if( cameraFrame == ctx.frame )
+			return;
+		cameraFrame = ctx.frame;
+		updateCamera();
+	}
+
+	function updateCamera() {
+	}
+
+	function updateCullingViews() {
+	}
+
+	function addCullingView( view : h3d.scene.RenderContext.View, viewProj : h3d.Matrix, minSize = 0.0, checkNearFar = true ) {
+		view.frustum.loadMatrix(viewProj);
+		view.frustum.checkNearFar = checkNearFar;
+		view.minSize = minSize;
+		cullingViews.push(view);
+	}
+
 	function createDefaultShadowMap() {
 		var tex = h3d.mat.Texture.fromColor(0xFFFFFF);
 		tex.name = "defaultShadowMap";
@@ -176,32 +227,19 @@ class Shadows extends Output {
 	}
 
 	function filterPasses( passes : h3d.pass.PassList ) {
-		if ( ctx.computingStatic || updateStatic ) {
-			switch( mode ) {
-			case None:
-				return false;
-			case Dynamic:
-				return false;
-			case Mixed:
-				passes.filter(function(p) return p.pass.isStatic == true);
-				return true;
-			case Static:
-				passes.filter(function(p) return p.pass.isStatic == true);
-				return true;
-			}
-		} else {
-			switch( mode ) {
-			case None:
-				return false;
-			case Dynamic:
-				return true;
-			case Mixed:
-				passes.filter(function(p) return p.pass.isStatic == false);
-				return true;
-			case Static:
+		switch( getDrawnPasses() ) {
+		case None:
+			if( mode == Static )
 				syncEarlyExit();
-				return false;
-			}
+			return false;
+		case Dynamic:
+			return true;
+		case Static:
+			passes.filter(function(p) return p.pass.isStatic == true);
+			return true;
+		case Mixed:
+			passes.filter(function(p) return p.pass.isStatic == false);
+			return true;
 		}
 	}
 

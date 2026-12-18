@@ -80,6 +80,7 @@ class BatchGroup {
 @:allow(h3d.scene.Batch, h3d.scene.BatchPass)
 class Batcher extends h3d.scene.Object {
 	public static var renderDisabled = false;
+	public static var lightCulling = true;
 	public var shadowMaxDistance = -1.0;
 	public var shadowCameraFrustumCulling = false; // Aggressive culling inside Shadow passes, using player camera frustum
 	public var hzbCulling = false;
@@ -149,17 +150,28 @@ class Batcher extends h3d.scene.Object {
 	var counts : h3d.Buffer;
 	var buffersOversizedFrames = 0;
 
-	var tmpBounds = new h3d.col.Bounds();
+	var lightViews : Array<h3d.scene.RenderContext.View> = [];
 
-	function getCascadeShadowMap( ctx : h3d.scene.RenderContext ) : h3d.pass.CascadeShadowMap {
-		var light = Std.downcast(ctx.lightSystem?.shadowLight, h3d.scene.pbr.Light);
-		if ( light == null || !light.allocated )
-			return null;
-		var csm = Std.downcast(light.shadows, h3d.pass.CascadeShadowMap);
-		if ( csm == null || !csm.enabled || csm.mode == h3d.pass.Shadows.RenderMode.None )
-			return null;
-		csm.prepareCulling(ctx);
-		return csm;
+	function collectLightViews( ctx : h3d.scene.RenderContext, staticPasses : Bool ) {
+		var light = @:privateAccess ctx.lights;
+		while( light != null ) {
+			var shadows = Std.downcast(light, h3d.scene.pbr.Light)?.shadows;
+			light = light.next;
+			if( shadows == null )
+				continue;
+			shadows.setContext(ctx);
+			var drawn = switch( shadows.getDrawnPasses() ) {
+			case None: false;
+			case Dynamic: true;
+			case Static: staticPasses;
+			case Mixed: !staticPasses;
+			}
+			if( !drawn )
+				continue;
+			shadows.prepareCulling();
+			for( view in shadows.cullingViews )
+				lightViews.push(view);
+		}
 	}
 
 	function getViewSlot( view : h3d.scene.RenderContext.View, viewStart : Int, viewCount : Int ) : Int {
@@ -317,7 +329,7 @@ class Batcher extends h3d.scene.Object {
 	}
 
 	function prepareCulling( ctx : h3d.scene.RenderContext ) : Int @:privateAccess {
-		var hasShadow = false, hasCamera = false, needsFeedback = false;
+		var hasStaticShadow = false, hasDynamicShadow = false, hasCamera = false, needsFeedback = false;
 		var passCount = 0;
 		var threadGroupCount = 0;
 		var maxInstanceCount = 0;
@@ -328,10 +340,12 @@ class Batcher extends h3d.scene.Object {
 				p.uploadInstances();
 				passCount++;
 				threadGroupCount += (p.totalInstanceCount + 63) >> 6;
-				if( p.isShadowPass )
-					hasShadow = true;
-				else
+				if( !p.isShadowPass )
 					hasCamera = true;
+				else if( p.pass.isStatic )
+					hasStaticShadow = true;
+				else
+					hasDynamicShadow = true;
 				if( p.textureHandlePos.length > 0 && p.textureHandles != null )
 					needsFeedback = true;
 				maxInstanceCount = hxd.Math.imax(p.totalInstanceCount, maxInstanceCount);
@@ -342,7 +356,6 @@ class Batcher extends h3d.scene.Object {
 			if( b.totalInstanceCount > 0 )
 				b.updateDrawBuffers(starts);
 
-		var csm = hasShadow ? getCascadeShadowMap(ctx) : null;
 		var fb = needsFeedback ? ctx.getStreamingFeedback() : null;
 		var feedback = fb != null && fb.isActive();
 		var hzb = hzbCulling && hasCamera;
@@ -361,32 +374,39 @@ class Batcher extends h3d.scene.Object {
 			viewKeys[viewCount] = null;
 			return viewCount++;
 		}
-		inline function addViewPlane( nx : Float, ny : Float, nz : Float, d : Float ) {
+		inline function addPlane( p : h3d.col.Plane ) {
 			var pos = viewPlaneCount++ * 4;
 			viewPlaneData.grow(pos + 4);
-			viewPlaneData[pos++] = nx;
-			viewPlaneData[pos++] = ny;
-			viewPlaneData[pos++] = nz;
-			viewPlaneData[pos++] = d;
+			viewPlaneData[pos++] = p.nx;
+			viewPlaneData[pos++] = p.ny;
+			viewPlaneData[pos++] = p.nz;
+			viewPlaneData[pos++] = p.d;
 		}
 
 		var shadowDistance = shadowMaxDistance > 0.0 ? shadowMaxDistance : -1.0;
-		var cameraView = addView(0, -1.0, 0.0, true, hzb, true);
-		var shadowView = addView(0, shadowDistance, 0.0, shadowCameraFrustumCulling, false, csm == null);
-		if( csm != null ) {
-			var m = csm.getCullingView(), b = tmpBounds;
-			for( i in 0...csm.cascade ) {
-				var minSize = csm.getCasterBounds(i, b);
-				var view = addView(6, shadowDistance, minSize, shadowCameraFrustumCulling, false, true);
-				viewKeys[view] = csm.getView(i);
-				addViewPlane(m._11, m._21, m._31, b.xMin - m._41);
-				addViewPlane(-m._11, -m._21, -m._31, m._41 - b.xMax);
-				addViewPlane(m._12, m._22, m._32, b.yMin - m._42);
-				addViewPlane(-m._12, -m._22, -m._32, m._42 - b.yMax);
-				addViewPlane(m._13, m._23, m._33, b.zMin - m._43);
-				addViewPlane(-m._13, -m._23, -m._33, m._43 - b.zMax);
+		inline function addShadowViews( staticPasses : Bool, hasPasses : Bool ) {
+			lightViews.resize(0);
+			if( hasPasses && lightCulling )
+				collectLightViews(ctx, staticPasses);
+			var first = addView(0, shadowDistance, 0.0, shadowCameraFrustumCulling, false, lightViews.length == 0);
+			for( view in lightViews ) {
+				var f = view.frustum;
+				var v = addView(f.checkNearFar ? 6 : 4, shadowDistance, view.minSize, shadowCameraFrustumCulling, false, true);
+				viewKeys[v] = view;
+				addPlane(f.pleft);
+				addPlane(f.pright);
+				addPlane(f.ptop);
+				addPlane(f.pbottom);
+				if( f.checkNearFar ) {
+					addPlane(f.pnear);
+					addPlane(f.pfar);
+				}
 			}
+			return first;
 		}
+		var cameraView = addView(0, -1.0, 0.0, true, hzb, true);
+		var staticShadowView = addShadowViews(true, hasStaticShadow);
+		var dynamicShadowView = addShadowViews(false, hasDynamicShadow);
 
 		if( passLookupBytes == null || passLookupBytes.length < threadGroupCount << 2 )
 			passLookupBytes = haxe.io.Bytes.alloc(hxd.impl.Allocator.roundPOT(threadGroupCount) << 2);
@@ -408,8 +428,14 @@ class Batcher extends h3d.scene.Object {
 					continue;
 				}
 				var count = p.totalInstanceCount;
-				var viewStart = p.isShadowPass ? shadowView : cameraView;
-				var passViews = p.isShadowPass ? viewCount - shadowView : shadowView - cameraView;
+				var viewStart = cameraView, passViews = staticShadowView - cameraView;
+				if( p.isShadowPass && p.pass.isStatic ) {
+					viewStart = staticShadowView;
+					passViews = dynamicShadowView - staticShadowView;
+				} else if( p.isShadowPass ) {
+					viewStart = dynamicShadowView;
+					passViews = viewCount - dynamicShadowView;
+				}
 				var handlePos = feedback ? p.getTextureHandlePos(fb) : null;
 				for( k in 0...(count + 63) >> 6 )
 					passLookupBytes.setInt32((threadGroup + k) << 2, passIndex);

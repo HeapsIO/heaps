@@ -118,10 +118,20 @@ class CubeShadowMap extends Shadows {
 	function updateLightCameraNearFar(light : h3d.scene.Light) {
 	}
 
-	function updateCamera() {
+	override function updateCamera() {
 		var absPos = light.getAbsPos();
 		lightCamera.pos.set(absPos.tx, absPos.ty, absPos.tz);
 		updateLightCameraNearFar(light);
+	}
+
+	override function updateCullingViews() {
+		for( i in 0...6 ) {
+			if( !faceMask.has(CubeFaceFlag.createByIndex(i)) )
+				continue;
+			lightCamera.setCubeMap(i);
+			lightCamera.update();
+			addCullingView(getView(i), lightCamera.m);
+		}
 	}
 
 	function createCollider(light : h3d.scene.Light) : h3d.col.Collider {
@@ -139,7 +149,7 @@ class CubeShadowMap extends Shadows {
 		if( !enabled )
 			return;
 
-		updateCamera();
+		syncCamera();
 		if( !filterPasses(passes) )
 			return;
 
@@ -167,6 +177,7 @@ class CubeShadowMap extends Shadows {
 		var prevView = @:privateAccess ctx.cameraView;
 		var prevProj = @:privateAccess ctx.cameraProj;
 		var prevViewProj = @:privateAccess ctx.cameraViewProj;
+		var prevCurrentView = ctx.currentView;
 
 		for( i in 0...6 ) {
 			// Shadows on the current face is disabled
@@ -194,12 +205,14 @@ class CubeShadowMap extends Shadows {
 			@:privateAccess ctx.cameraViewProj = getShadowViewProj();
 			@:privateAccess ctx.cameraFar = lightCamera.zFar;
 			@:privateAccess ctx.cameraPos = lightCamera.pos;
+			ctx.setCurrentView(getView(i));
 
 			super.draw(passes,sort);
 			passes.load(save);
 			ctx.engine.popTarget();
 		}
 
+		ctx.setCurrentView(prevCurrentView);
 		@:privateAccess ctx.cameraFar = prevFar;
 		@:privateAccess ctx.cameraPos = prevPos;
 		@:privateAccess ctx.cameraView = prevView;

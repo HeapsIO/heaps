@@ -316,17 +316,9 @@ class DirShadowMap extends Shadows {
 		return tex;
 	}
 
-	override function draw( passes, ?sort ) {
-		if( !enabled )
-			return;
-
-		if( !filterPasses(passes) )
-			return;
-
-		var computingStatic = ctx.computingStatic || updateStatic;
-
+	override function updateCamera() {
 		cullZMin = hxd.Math.POSITIVE_INFINITY;
-		if( mode != Mixed || computingStatic ) {
+		if( mode != Mixed || ctx.computingStatic || updateStatic ) {
 			var ct = ctx.camera.target;
 			var slight = light == null ? ctx.lightSystem.shadowLight : light;
 			var ldir = slight == null ? null : @:privateAccess slight.getShadowDirection();
@@ -343,9 +335,23 @@ class DirShadowMap extends Shadows {
 			lightCamera.update();
 
 			lightCamera.orthoBounds.empty();
-			if( !passes.isEmpty() ) calcShadowBounds(lightCamera);
+			calcShadowBounds(lightCamera);
 			lightCamera.update();
 		}
+	}
+
+	override function updateCullingViews() {
+		addCullingView(getView(0), lightCamera.m, 0.0, !useDepthClamp());
+	}
+
+	override function draw( passes, ?sort ) {
+		if( !enabled )
+			return;
+
+		if( !filterPasses(passes) )
+			return;
+
+		syncCamera();
 
 		var zMin = lightCamera.orthoBounds.zMin;
 		var hasCullZMin = cullZMin < zMin;
@@ -363,7 +369,10 @@ class DirShadowMap extends Shadows {
 		var texture = depth;
 		texture.filter = Nearest;
 
+		var prevCurrentView = ctx.currentView;
+		ctx.setCurrentView(getView(0));
 		texture = processShadowMap(passes, texture, sort);
+		ctx.setCurrentView(prevCurrentView);
 
 		syncShader(texture);
 

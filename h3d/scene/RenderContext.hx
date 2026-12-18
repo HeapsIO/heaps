@@ -17,6 +17,7 @@ private typedef DispatchList = Array<Object>;
 class View {
 	public var idx : Int;
 	public var frustum : Frustum;
+	public var minSize = 0.0;
 	public function new(idx) {
 		this.idx = idx;
 	}

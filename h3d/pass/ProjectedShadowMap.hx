@@ -18,7 +18,8 @@ class ProjectedShadowMap extends Shadows {
 		return "projectedShadowMap";
 	}
 
-	function updateCamera() {
+	override function updateCullingViews() {
+		addCullingView(getView(0), lightCamera.m);
 	}
 
 	override function set_mode(m:Shadows.RenderMode) {
@@ -93,7 +94,7 @@ class ProjectedShadowMap extends Shadows {
 		if( !enabled )
 			return;
 
-		updateCamera();
+		syncCamera();
 		if( !filterPasses(passes) )
 			return;
 
@@ -116,7 +117,10 @@ class ProjectedShadowMap extends Shadows {
 		texture.filter = Nearest;
 		ctx.engine.pushDepth(texture);
 		ctx.engine.clear(null, 1);
+		var prevCurrentView = ctx.currentView;
+		ctx.setCurrentView(getView(0));
 		super.draw(passes, sort);
+		ctx.setCurrentView(prevCurrentView);
 		ctx.engine.popTarget();
 
 		if( computingStatic || blur.radius > 0 ) {
