@@ -1,7 +1,7 @@
 # Heaps
 _High Performance Game Framework_
 
-[![Build Status](https://travis-ci.org/HeapsIO/heaps.svg?branch=master)](https://travis-ci.org/HeapsIO/heaps)
+[![CI](https://github.com/HeapsIO/heaps/actions/workflows/main.yml/badge.svg)](https://github.com/HeapsIO/heaps/actions/workflows/main.yml)
 [![](https://img.shields.io/discord/162395145352904705.svg?logo=discord)](https://discordapp.com/invite/sWCGm33)
 
 [![Heaps.io logo](https://raw.githubusercontent.com/HeapsIO/heaps.io/master/assets/logo/logo-heaps-color.png)](http://heaps.io)
@@ -13,7 +13,6 @@ Heaps is currently working on:
 - Mobile (iOS, tvOS and Android)
 - Desktop with OpenGL (Win/Linux/OSX) or DirectX (Windows only)
 - Consoles (Nintendo Switch, Sony PS4, XBox One - requires being a registered developer)
-- Flash Stage3D
 
 
 Community
@@ -31,7 +30,6 @@ In order to compile the samples, go to the `samples` directory and run `haxe gen
 To compile:
 - For JS/WebGL: run `haxe [sample]_js.hxml`, then open `index.html` to run
 - For [HashLink](https://hashlink.haxe.org): run `haxe [sample]_hl.hxml` then run `hl <sample>.hl` to run (will use SDL, replace `-lib hlsdl` by `-lib hldx` in hxml to use DirectX)
-- For Flash: run `haxe [sample]_swf.hxml`, then open `<sample>.swf` to run
 - For Consoles, contact us: nicolas@haxe.org
 
 Project files for [Visual Studio Code](https://code.visualstudio.com/) are also generated.
