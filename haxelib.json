@@ -1,7 +1,7 @@
 {
 	"name" : "heaps",
 	"url" : "http://heaps.io",
-	"license" : "BSD",
+	"license" : "MIT",
     "description" : "The GPU Game Framework",
     "version" : "2.1.0",
 	"releasenote" : "See CHANGELOG.md",
