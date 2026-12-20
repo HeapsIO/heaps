@@ -115,8 +115,11 @@ class Mp3Data extends Data {
 		var limit = data.length - 8;
 		if( limit > 40 ) limit = 40;
 		for( i in 0...limit ) {
-			var s = data.getString(i, 4);
-			if( s == "Xing" || s == "Info" ) {
+			// Bytes, not getString: an MP3 opens on FF Fx, which is not UTF-8,
+			// and decoding it throws on js.
+			var x = data.get(i), n = data.get(i + 1), g = data.get(i + 2), t = data.get(i + 3);
+			if( (x == "X".code && n == "i".code && g == "n".code && t == "g".code)
+				|| (x == "I".code && n == "n".code && g == "f".code && t == "o".code) ) {
 				tag = i;
 				break;
 			}
