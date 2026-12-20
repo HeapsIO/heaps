@@ -52,6 +52,18 @@ class Window {
 	public var mouseMode(default, set) : MouseMode = Absolute;
 	public var vsync(get, set) : Bool;
 	public var isFocused(get, never) : Bool;
+	/**
+		Whether text input (and IME composition) is currently enabled for this window. See `startTextInput`.
+	**/
+	public var textInputActive(default, null) : Bool = false;
+	/**
+		The kind of text the last `startTextInput` was for, which a soft keyboard is set up for.
+	**/
+	public var textInputType(default, null) : TextInputType = Text;
+	/**
+		Last text input area sent with `setTextInputArea`, in window pixels, or null if none was set.
+	**/
+	public var textInputArea(default, null) : Null<{x:Int, y:Int, w:Int, h:Int, cursor:Int}> = null;
 	public var propagateKeyEvents : Bool;
 
 	public var title(get, set) : String;
@@ -283,6 +295,36 @@ class Window {
 	public function setPosition(x: Int, y: Int) {
 	}
 
+
+	/**
+		Enables text input and IME composition for this window. Call when a text field gets focus.
+
+		`type` is the kind of text the field takes, which a soft keyboard is set up for (see `TextInputType`).
+
+		Heaps' HL backend sets SDL_IME_IMPLEMENTED_UI="composition", so the OS draws no composition box: any app
+		widget that calls startTextInput itself must handle ETextComposition (h2d.TextInput does).
+	**/
+	public function startTextInput( type : TextInputType = Text ) : Void {
+		textInputActive = true;
+		textInputType = type;
+	}
+
+	/**
+		Disables text input and IME composition for this window. Call when a text field loses focus.
+	**/
+	public function stopTextInput() : Void {
+		textInputActive = false;
+	}
+
+	/**
+		Tells the IME where the text caret is so candidate windows can be positioned (window pixels).
+		`cursor` is the x offset of the caret inside the area. Nothing is sent if the values did not change.
+	**/
+	public function setTextInputArea( x : Int, y : Int, w : Int, h : Int, cursor : Int ) : Void {
+		var a = textInputArea;
+		if( a != null && a.x == x && a.y == y && a.w == w && a.h == h && a.cursor == cursor ) return;
+		textInputArea = {x:x, y:y, w:w, h:h, cursor:cursor};
+	}
 
 	public function addDragAndDropTarget( f : ( event : DropFileEvent ) -> Void ) : Void {
 		if( dropTargets.length == 0 ) {

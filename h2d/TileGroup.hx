@@ -60,6 +60,20 @@ class TileLayerContent extends h3d.prim.Primitive {
 		return triCount() == 0;
 	}
 
+	/**
+		Makes room for `quads` more quads, so that adding them does not grow the data a step at a time:
+		each step allocates the data again and copies it, about three times its final size in all.
+		What is already there is kept, and nothing is added.
+	**/
+	public function reserve( quads : Int ) {
+		if( quads <= 0 ) return;
+		if( tmp == null ) clear();
+		// growing to the full length takes the room in one piece, and coming back keeps it
+		var length = tmp.length;
+		tmp.resize(length + (quads << 5));
+		tmp.resize(length);
+	}
+
 	override public function triCount() {
 		return if( buffer == null ) tmp.length >> 4 else buffer.vertices >> 1;
 	}
@@ -616,6 +630,14 @@ class TileGroup extends Drawable {
 	**/
 	public function count() : Int {
 		return content.triCount() >> 1;
+	}
+
+	/**
+		Makes room for `tiles` more tiles before they are added. Worth calling when many are about to be:
+		without it the group's data grows a step at a time, and is copied at each.
+	**/
+	public function reserve( tiles : Int ) : Void {
+		content.reserve(tiles);
 	}
 
 	override function onRemove() {
