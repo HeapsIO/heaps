@@ -684,10 +684,14 @@ class Window {
 		case KeyMapChanged:
 			hxd.System.onKeyboardLayoutChange();
 		#end
-		#if !hlsdl // hlsdl post both Close+Quit
 		case Quit:
+			#if hlsdl
+			// hlsdl posts Close then Quit for a window's close button, and Close
+			// has already closed it. But a Quit with no Close before it - the
+			// macOS app menu's Quit, Cmd+Q - must close it here, or nothing does.
+			if( WINDOWS.indexOf(this) < 0 ) return true;
+			#end
 			return onCloseEvent();
-		#end
 		default:
 		}
 		if( eh != null ) event(eh);
