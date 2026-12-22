@@ -394,6 +394,14 @@ class Dce {
 		return prev == noExpr ? e2 : { e : TBlock([prev, e2]), t : TVoid, p : e.p };
 	}
 
+	function mapWriteIndexes( e : TExpr ) : TExpr {
+		return switch( e.e ) {
+		case TArray(e, index): mapUnused(index, mapWriteIndexes(e));
+		case TField(e, _), TSwiz(e, _): mapWriteIndexes(e);
+		default: noExpr;
+		}
+	}
+
 	function mapExpr( e : TExpr, isVar ) : TExpr {
 		switch( e.e ) {
 		case TBlock(el):
@@ -422,15 +430,17 @@ class Dce {
 			return { e : TBlock(out), p : e.p, t : e.t };
 		case TBinop(OpAssignOp(_), _, _) if( isVar ):
 			return e.mapOpt(mapExprVarFun);
-		case TVarDecl(v,e2) | TBinop(OpAssign | OpAssignOp(_), { e : (TVar(v) | TSwiz( { e : TVar(v) }, _) | TArray( { e : TVar(v) }, _)) }, e2) if( get(v).used == 0 ):
+		case TVarDecl(v,e2) | TBinop(OpAssign | OpAssignOp(_), { e : (TVar(v) | TSwiz( { e : TVar(v) }, _)) }, e2) if( get(v).used == 0 ):
 			if( isVar && e2 != null ) return mapExpr(e2, true);
 			return e2 == null ? noExpr : mapUnused(e2);
 		case TBinop(OpAssign | OpAssignOp(_), { e : TSwiz( { e : TVar(v) }, swiz) }, e2) if( get(v).used & swizBits(swiz) == 0 ):
 			if( isVar ) return mapExpr(e2, true);
 			return mapUnused(e2);
 		case TBinop(OpAssign | OpAssignOp(_), target, e2) if( writeTarget(target) != null && get(writeTarget(target)).used == 0 ):
-			if( isVar ) return mapExpr(e2, true);
-			return mapUnused(e2);
+			var indexes = mapWriteIndexes(target);
+			if( !isVar ) return mapUnused(e2, indexes);
+			var value = mapExpr(e2, true);
+			return indexes == noExpr ? value : { e : TBlock([indexes, value]), t : e2.t, p : e.p };
 		case TCall({ e : TGlobal(ChannelRead) }, [_, uv, { e : TConst(CInt(cid)) }]):
 			var c = channelVars[cid];
 			return { e : TCall({ e : TGlobal(Texture), p : e.p, t : TVoid }, [{ e : TVar(c), t : c.type, p : e.p }, mapExpr(uv,true)]), t : TVoid, p : e.p };
