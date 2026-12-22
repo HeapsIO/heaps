@@ -115,8 +115,12 @@ class MeshTools {
 
 		var input = new haxe.io.BytesInput(sys.io.File.getBytes(args[1]));
 		var stride = input.readInt32();
-		var normalOffset = input.readInt32();
-		var uvOffset = input.readInt32();
+		var attributes : Array<hxd.tools.MeshTools.LodAttribute> = [for ( _ in 0...input.readInt32() ) {
+			offset : input.readInt32(),
+			size : input.readInt32(),
+			weight : input.readDouble(),
+			normalize : input.readByte() != 0,
+		}];
 		var decimation = input.readDouble();
 		var lockBorder = input.readByte() != 0;
 		var vertices = input.read(input.readInt32());
@@ -124,7 +128,7 @@ class MeshTools {
 			var length = input.readInt32();
 			length < 0 ? null : input.read(length);
 		}];
-		var lod = hxd.tools.MeshTools.simplifyLod(vertices, stride, normalOffset, uvOffset, materials, decimation, lockBorder);
+		var lod = hxd.tools.MeshTools.simplifyLod(vertices, stride, attributes, materials, decimation, lockBorder);
 
 		var outputData = new haxe.io.BytesBuffer();
 		if ( lod != null ) {

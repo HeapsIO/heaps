@@ -1,6 +1,7 @@
 package hxd.tools;
 
 typedef ConvexHullData = { vertices : Array<Float>, indexes : Array<Int> };
+typedef LodAttribute = { offset : Int, size : Int, weight : Float, normalize : Bool };
 typedef SimplifiedLod = { vertices : haxe.io.Bytes, materials : Array<haxe.io.Bytes>, error : Float };
 
 /**
@@ -157,19 +158,25 @@ class MeshTools {
 
 	/**
 		Simplifies a mesh, all its materials together, removing `decimation` of its triangles (0.75 keeps a quarter).
-		`vertices` holds vertices of `stride` floats, position first, normal at `normalOffset` and uv at `uvOffset`
-		(-1 without), `materials` holds the Int32 indexes of each material, null when unused. Returns new vertices
-		and indexes, empty when a material lost all its triangles, and the error relative to the bounding sphere
-		radius. Returns null when the mesh has no triangles.
+		`vertices` holds vertices of `stride` floats, position first, `materials` holds the Int32 indexes of each
+		material, null when unused. The `size` floats at `offset` of each of `attributes` count in the error with
+		`weight` and are updated, then made a unit vector again with `normalize`, the other floats are kept as is.
+		Returns new vertices and indexes, empty when a material lost all its triangles, and the error relative to
+		the bounding sphere radius. Returns null when the mesh has no triangles.
 	**/
-	public static dynamic function simplifyLod( vertices : haxe.io.Bytes, stride : Int, normalOffset : Int, uvOffset : Int, materials : Array<haxe.io.Bytes>, decimation : Float, lockBorder : Bool ) : SimplifiedLod {
+	public static dynamic function simplifyLod( vertices : haxe.io.Bytes, stride : Int, attributes : Array<LodAttribute>, materials : Array<haxe.io.Bytes>, decimation : Float, lockBorder : Bool ) : SimplifiedLod {
 		#if (hl && hl_ver >= version("1.16.0"))
-		return simplifyLodNative(vertices, stride, normalOffset, uvOffset, materials, decimation, lockBorder);
+		return simplifyLodNative(vertices, stride, attributes, materials, decimation, lockBorder);
 		#elseif (sys || nodejs)
 		var data = new haxe.io.BytesOutput();
 		data.writeInt32(stride);
-		data.writeInt32(normalOffset);
-		data.writeInt32(uvOffset);
+		data.writeInt32(attributes.length);
+		for( a in attributes ) {
+			data.writeInt32(a.offset);
+			data.writeInt32(a.size);
+			data.writeDouble(a.weight);
+			data.writeByte(a.normalize ? 1 : 0);
+		}
 		data.writeDouble(decimation);
 		data.writeByte(lockBorder ? 1 : 0);
 		data.writeInt32(vertices.length);
@@ -196,7 +203,7 @@ class MeshTools {
 		#end
 	}
 
-	public static function simplifyLodNative( source : haxe.io.Bytes, stride : Int, normalOffset : Int, uvOffset : Int, materials : Array<haxe.io.Bytes>, decimation : Float, lockBorder : Bool ) : SimplifiedLod {
+	public static function simplifyLodNative( source : haxe.io.Bytes, stride : Int, attributes : Array<LodAttribute>, materials : Array<haxe.io.Bytes>, decimation : Float, lockBorder : Bool ) : SimplifiedLod {
 		var vertexSize = stride << 2;
 		var sourceCount = Std.int(source.length / vertexSize);
 
@@ -228,12 +235,9 @@ class MeshTools {
 		}
 
 		var weights = [for( _ in 3...stride ) 0.];
-		if( normalOffset >= 0 )
-			for( i in 0...3 )
-				weights[normalOffset - 3 + i] = 0.5;
-		if( uvOffset >= 0 )
-			for( i in 0...2 )
-				weights[uvOffset - 3 + i] = 0.5;
+		for( a in attributes )
+			for( i in 0...a.size )
+				weights[a.offset - 3 + i] = a.weight;
 		var lock = lockSharedPositions(allVertices, vertexCount, vertexSize, allIndexes, indexCount, owner);
 
 		var options = MeshOptimizer.SimplifyOptions.Permissive;
@@ -279,8 +283,9 @@ class MeshTools {
 				partIndexes.setInt32(i << 2, v);
 			var partVertices = vertices.sub(part.firstVertex * vertexSize, part.vertexCount * vertexSize);
 			var used = optimizeVertexOrder(partIndexes, list.length, partVertices, part.vertexCount, vertexSize);
-			if( normalOffset >= 0 )
-				normalizeNormals(partVertices, used, vertexSize, normalOffset << 2);
+			for( a in attributes )
+				if( a.normalize )
+					normalizeAttribute(partVertices, used, vertexSize, a.offset << 2, a.size);
 			out.addBytes(partVertices, 0, used * vertexSize);
 			for( i in 0...list.length )
 				partIndexes.setInt32(i << 2, partIndexes.getInt32(i << 2) + outVertexCount);
@@ -319,16 +324,18 @@ class MeshTools {
 		return lock;
 	}
 
-	static function normalizeNormals( vertices : haxe.io.Bytes, vertexCount : Int, vertexSize : Int, normalOffset : Int ) {
+	static function normalizeAttribute( vertices : haxe.io.Bytes, vertexCount : Int, vertexSize : Int, offset : Int, size : Int ) {
 		for( v in 0...vertexCount ) {
-			var p = v * vertexSize + normalOffset;
-			var n = new h3d.Vector(vertices.getFloat(p), vertices.getFloat(p + 4), vertices.getFloat(p + 8));
-			var len = n.length();
-			if( len > 1e-12 ) {
-				vertices.setFloat(p, n.x / len);
-				vertices.setFloat(p + 4, n.y / len);
-				vertices.setFloat(p + 8, n.z / len);
+			var p = v * vertexSize + offset;
+			var len = 0.;
+			for( i in 0...size ) {
+				var f = vertices.getFloat(p + (i << 2));
+				len += f * f;
 			}
+			len = Math.sqrt(len);
+			if( len > 1e-12 )
+				for( i in 0...size )
+					vertices.setFloat(p + (i << 2), vertices.getFloat(p + (i << 2)) / len);
 		}
 	}
 
