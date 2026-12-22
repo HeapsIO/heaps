@@ -66,6 +66,7 @@ class Dce {
 	var mapExprVarFun : TExpr -> TExpr;
 	var curWriteTo : WriteTo;
 	var curIsAffected : WriteTo;
+	var noExpr : TExpr = { e : TBlock([]), t : TVoid, p : null }; // shared to prevent allocations
 
 	public function new() {
 		checkBranchesFun = this.checkBranches; // prevent recreation of instance closure
@@ -217,6 +218,13 @@ class Dce {
 		return b;
 	}
 
+	function keepVars( e : TExpr ) {
+		switch( e.e ) {
+		case TVar(v): get(v).keep = 15;
+		default: e.iter(keepVars);
+		}
+	}
+
 	function writeTarget( e : TExpr ) : TVar {
 		return switch( e.e ) {
 		case TVar(v): v;
@@ -242,20 +250,23 @@ class Dce {
 			link(v, writeTo);
 		case TSwiz({ e : TVar(v) }, swiz):
 			link(v, writeTo, swizBits(swiz));
-		case TBinop(OpAssign | OpAssignOp(_), { e : TVar(v) }, e):
+		case TBinop(op = OpAssign | OpAssignOp(_), target = { e : TVar(v) }, e):
+			if( op != OpAssign ) check(target, writeTo, isAffected);
 			var v = get(v);
 			writeTo.push(v,15);
 			check(e, writeTo, isAffected);
 			writeTo.pop();
 			isAffected.append(v,15);
-		case TBinop(OpAssign | OpAssignOp(_), { e : TSwiz({ e : TVar(v) },swiz) }, e):
+		case TBinop(op = OpAssign | OpAssignOp(_), target = { e : TSwiz({ e : TVar(v) },swiz) }, e):
+			if( op != OpAssign ) check(target, writeTo, isAffected);
 			var v = get(v);
 			var bits = swizBits(swiz);
 			writeTo.push(v,bits);
 			check(e, writeTo, isAffected);
 			writeTo.pop();
 			isAffected.append(v,bits);
-		case TBinop(OpAssign | OpAssignOp(_), target, e) if( writeTarget(target) != null ):
+		case TBinop(op = OpAssign | OpAssignOp(_), target, e) if( writeTarget(target) != null ):
+			if( op != OpAssign ) check(target, writeTo, isAffected);
 			var v = get(writeTarget(target));
 			writeTo.push(v,15);
 			checkWriteIndexes(target, writeTo, isAffected);
@@ -327,6 +338,7 @@ class Dce {
 			isAffected.append(v, 15);
 		case TSyntax(_, _, args):
 			for ( arg in args ) {
+				keepVars(arg.e);
 				if ( arg.access != Read ) {
 					var tvars : Array<VarDeps> = [];
 					function findTVars( e : TExpr ) {
@@ -374,30 +386,51 @@ class Dce {
 		e.iter(checkBranchesFun);
 	}
 
+	function mapUnused( e : TExpr, ?prev : TExpr ) : TExpr {
+		if( prev == null ) prev = noExpr;
+		if( !e.hasSideEffect() ) return prev;
+		var e2 = mapExpr(e, false);
+		if( !e2.hasSideEffect() ) return prev;
+		return prev == noExpr ? e2 : { e : TBlock([prev, e2]), t : TVoid, p : e.p };
+	}
+
 	function mapExpr( e : TExpr, isVar ) : TExpr {
 		switch( e.e ) {
 		case TBlock(el):
 			var out : Array<TExpr> = null;
+			var count = 0;
 			for( i in 0...el.length ) {
 				var e1 = el[i];
 				var isVar = isVar && i == el.length - 1;
 				var e2 = mapExpr(e1, isVar);
-				var keep = isVar || e2.hasSideEffect();
+				if( !isVar && !e2.hasSideEffect() )
+					continue;
 				if( out == null ) {
-					if( keep && e2 == e1 )
+					if( e2 == e1 && count == i ) {
+						count++;
 						continue;
-					out = el.slice(0, i);
+					}
+					out = el.slice(0, count);
 				}
-				if( keep )
-					out.push(e2);
+				out.push(e2);
 			}
-			return out == null ? e : { e : TBlock(out), p : e.p, t : e.t };
+			if( out == null ) {
+				if( count == el.length ) return e;
+				if( count == 0 ) return noExpr;
+				out = el.slice(0, count);
+			}
+			return { e : TBlock(out), p : e.p, t : e.t };
+		case TBinop(OpAssignOp(_), _, _) if( isVar ):
+			return e.mapOpt(mapExprVarFun);
 		case TVarDecl(v,e2) | TBinop(OpAssign | OpAssignOp(_), { e : (TVar(v) | TSwiz( { e : TVar(v) }, _) | TArray( { e : TVar(v) }, _)) }, e2) if( get(v).used == 0 ):
-			return (e2 != null && e2.hasSideEffect()) ? mapExpr(e2, false) : { e : TConst(CNull), t : e.t, p : e.p };
+			if( isVar && e2 != null ) return mapExpr(e2, true);
+			return e2 == null ? noExpr : mapUnused(e2);
 		case TBinop(OpAssign | OpAssignOp(_), { e : TSwiz( { e : TVar(v) }, swiz) }, e2) if( get(v).used & swizBits(swiz) == 0 ):
-			return  e2.hasSideEffect() ? mapExpr(e2, false) : { e : TConst(CNull), t : e.t, p : e.p };
+			if( isVar ) return mapExpr(e2, true);
+			return mapUnused(e2);
 		case TBinop(OpAssign | OpAssignOp(_), target, e2) if( writeTarget(target) != null && get(writeTarget(target)).used == 0 ):
-			return e2.hasSideEffect() ? mapExpr(e2, false) : { e : TConst(CNull), t : e.t, p : e.p };
+			if( isVar ) return mapExpr(e2, true);
+			return mapUnused(e2);
 		case TCall({ e : TGlobal(ChannelRead) }, [_, uv, { e : TConst(CInt(cid)) }]):
 			var c = channelVars[cid];
 			return { e : TCall({ e : TGlobal(Texture), p : e.p, t : TVoid }, [{ e : TVar(c), t : c.type, p : e.p }, mapExpr(uv,true)]), t : TVoid, p : e.p };
@@ -418,37 +451,65 @@ class Dce {
 			return { e : TCall({ e : TGlobal(TextureSize), p : e.p, t : TVoid }, [{ e : TVar(c), t : c.type, p : e.p }, mapExpr(lod,true)]), t : TVoid, p : e.p };
 		case TCall({ e : TGlobal(ResolveSampler|ResolveBuffer)}, [handle, { e : TVar(v)}]):
 			if (get(v).used == 0)
-				return { e : TConst(CNull), t : e.t, p : e.p };
+				return noExpr;
 			return e.mapOpt(mapExprVarFun);
+		case TParenthesis(e1) | TSwiz(e1, _) | TField(e1, _) | TUnop(_, e1) if( !isVar ):
+			return mapExpr(e1, false);
+		case TArray(e1, e2) if( !isVar ):
+			return mapUnused(e2, mapUnused(e1));
+		case TBinop(op, e1, e2) if( !isVar && !op.match(OpAssign | OpAssignOp(_) | OpBoolAnd | OpBoolOr) ):
+			return mapUnused(e2, mapUnused(e1));
+		case TArrayDecl(el) if( !isVar ):
+			var out = noExpr;
+			for( e1 in el ) out = mapUnused(e1, out);
+			return out;
+		case TBinop(op = OpBoolAnd | OpBoolOr, e1, e2) if( !isVar ):
+			var e3 = mapExpr(e2, false);
+			if( !e3.hasSideEffect() )
+				return mapExpr(e1, false);
+			var cond = mapExpr(e1, true);
+			if( op == OpBoolOr ) cond = { e : TUnop(OpNot, { e : TParenthesis(cond), t : TBool, p : cond.p }), t : TBool, p : cond.p };
+			return { e : TIf(cond, e3, null), t : TVoid, p : e.p };
+		case TCall({ e : TGlobal(g) }, args) if( !isVar && !g.hasSideEffect() ):
+			var out = noExpr;
+			for( a in args ) out = mapUnused(a, out);
+			return out;
 		case TIf(e1, econd, eelse):
-			var e2 = mapExpr(e1, true);
 			var econd2 = mapExpr(econd, isVar);
 			var eelse2 = eelse == null ? null : mapExpr(eelse, isVar);
-			if( !isVar && !econd2.hasSideEffect() && (eelse2 == null || !eelse2.hasSideEffect()) )
-				return { e : TConst(CNull), t : e2.t, p : e2.p };
+			if( !isVar ) {
+				if( eelse2 != null && !eelse2.hasSideEffect() )
+					eelse2 = null;
+				if( !econd2.hasSideEffect() ) {
+					if( eelse2 == null )
+						return mapUnused(e1);
+					econd2 = noExpr;
+				}
+			}
+			var e2 = mapExpr(e1, true);
 			if( e2 == e1 && econd2 == econd && eelse2 == eelse )
 				return e;
 			return { e : TIf(e2, econd2, eelse2), p : e2.p, t : e2.t };
 		case TFor(v, it, loop):
-			var it2 = mapExpr(it, true);
 			var loop2 = mapExpr(loop, false);
 			if( !loop2.hasSideEffect() )
-				return { e : TConst(CNull), t : e.t, p : e.p };
+				return mapUnused(it);
+			var it2 = mapExpr(it, true);
 			if( it2 == it && loop2 == loop )
 				return e;
 			return { e : TFor(v, it2, loop2), p : e.p, t : e.t };
 		case TWhile(e1, loop, normalWhile):
+			var loop2 = mapExpr(loop, false);
+			if( !loop2.hasSideEffect() && mapUnused(e1) == noExpr )
+				return noExpr;
 			var e2 = mapExpr(e1, true);
-			var loop2 = mapExpr(loop, isVar);
-			if( !loop2.hasSideEffect() )
-				return { e : TConst(CNull), t : e2.t, p : e2.p };
 			if( e2 == e1 && loop2 == loop )
 				return e;
 			return { e : TWhile(e2, loop2, normalWhile), p : e2.p, t : e2.t };
 		case TMeta(m, args, em):
 			var em2 = mapExpr(em, isVar);
 			if( !isVar && !em2.hasSideEffect() )
-				return { e : TConst(CNull), t : e.t, p : e.p };
+				return noExpr;
 			if( em2 == em )
 				return e;
 			return { e : TMeta(m, args, em2), t : e.t, p : e.p };
