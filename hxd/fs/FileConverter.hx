@@ -216,10 +216,12 @@ class FileConverter {
 			var m : haxe.ds.StringMap<Dynamic> = v;
 			var s = "[";
 			var first = true;
-			for( k=>v in m ) {
+			var keys = [for( k in m.keys() ) k];
+			keys.sort(Reflect.compare);
+			for( k in keys ) {
 				s += first?"":",";
 				first = false;
-				s += formatValue(k)+"_"+formatValue(v);
+				s += k+"_"+formatValue(m.get(k));
 			}
 			return s + "]";
 		}
