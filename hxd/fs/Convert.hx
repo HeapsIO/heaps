@@ -340,6 +340,8 @@ class ConvertFBX2HMD extends Convert {
 				var config: Array<Float> = params.lodsDecimation;
 				hmdout.lodsDecimation = [for(lod in config) lod];
 			}
+			if (params.lodsLegacy)
+				hmdout.lodsLegacy = true;
 			if (params.collisionThresholdHeight != null)
 				hmdout.collisionThresholdHeight = params.collisionThresholdHeight;
 			if (params.collisionUseLowLod != null)
