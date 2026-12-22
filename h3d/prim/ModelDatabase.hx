@@ -24,6 +24,7 @@ class ModelDatabase {
 	public static var DEFAULT_CONFIG_ENTRY = "default";
 
 	public static var LOD_CONFIG = "lodConfig";
+	public static var GENERATED_LODS = "lods";
 	public static var CULLING_RATIO_CONFIG = "cullingRatio";
 	public static var DYN_BONES_CONFIG = "dynamicBones";
 	public static var COLLIDE_CONFIG = "collide";

@@ -204,26 +204,34 @@ class ConvertFBX2HMD extends Convert {
 		return matNames == null ? null : { matNames : matNames };
 	}
 
-	function parseModelProps( modelPropsPath : String, filePath : String, modelCollides : Map<String, Array<hxd.fmt.fbx.HMDOut.CollideParams>> ) : Bool {
-		var foundModelProps = false;
+	function parseModelProps( modelPropsPath : String, filePath : String ) : Map<String, hxd.fmt.fbx.HMDOut.ModelParams> {
+		var modelParams : Map<String, hxd.fmt.fbx.HMDOut.ModelParams> = null;
 		var modelProps : Dynamic = getCachedFile(modelPropsPath, bytes -> haxe.Json.parse(bytes.toString()));
 		if( modelProps != null ) {
 			for( mp in Reflect.fields(modelProps) ) {
 				var mpFile = mp.substring(0, mp.lastIndexOf("/"));
 				if( mpFile == filePath ) {
 					var mpProps = Reflect.field(modelProps, mp);
+					var params : hxd.fmt.fbx.HMDOut.ModelParams = null;
 					if( Reflect.hasField(mpProps, h3d.prim.ModelDatabase.COLLIDE_CONFIG) ) {
 						var collide = mpProps.collide;
-						if( collide == null || Std.isOfType(collide, Array) ) {
-							var mpModel = mp.substring(mp.lastIndexOf("/") + 1);
-							modelCollides.set(mpModel, collide);
-							foundModelProps = true;
-						}
+						if( collide == null || Std.isOfType(collide, Array) )
+							params = { collide : collide };
+					}
+					var lods = Reflect.field(mpProps, h3d.prim.ModelDatabase.GENERATED_LODS);
+					if( lods != null ) {
+						if( params == null ) params = {};
+						params.lods = lods;
+					}
+					if( params != null ) {
+						var mpModel = mp.substring(mp.lastIndexOf("/") + 1);
+						if( modelParams == null ) modelParams = [];
+						modelParams.set(mpModel, params);
 					}
 				}
 			}
 		}
-		return foundModelProps;
+		return modelParams;
 	}
 
 	function findIgnoredMaterials( matPropsPath : String, filePath : String, matNames : Array<String> ) {
@@ -256,13 +264,18 @@ class ConvertFBX2HMD extends Convert {
 	override function computeLocalParams(context:Dynamic):Dynamic {
 		var filePath = srcPath.substring(srcPath.lastIndexOf("/") + 1);
 		var dirPath = srcPath.substring(0, srcPath.lastIndexOf("/"));
-		// Parse model.props to find modelCollides
+		// Parse model.props to find modelParams
 		var modelPropsPath = dirPath + "/" + h3d.prim.ModelDatabase.FILE_NAME;
-		var modelCollides : Map<String, Array<hxd.fmt.fbx.HMDOut.CollideParams>> = [];
-		var foundModelProps = parseModelProps(modelPropsPath, filePath, modelCollides);
+		var modelParams = parseModelProps(modelPropsPath, filePath);
+		var hasCollide = params != null && params.collide != null;
+		if( modelParams != null ) {
+			for( p in modelParams )
+				if( Reflect.hasField(p, h3d.prim.ModelDatabase.COLLIDE_CONFIG) )
+					hasCollide = true;
+		}
 		// Parse fbx and material.props to find ignoredMaterials if has any collide config
 		var ignoredMaterials : Array<String> = [];
-		if( (params != null && params.collide != null) || foundModelProps ) {
+		if( hasCollide ) {
 			// Parse fbx to find used materials or get from context
 			if( context != null && context.matNames != null && Std.isOfType(context.matNames, Array) ) {
 				matNames = context.matNames;
@@ -283,8 +296,8 @@ class ConvertFBX2HMD extends Convert {
 		var localParams = {};
 		if( ignoredMaterials.length > 0 )
 			Reflect.setField(localParams, "ignoreCollideMaterials", ignoredMaterials);
-		if( foundModelProps )
-			Reflect.setField(localParams, "modelCollides", modelCollides);
+		if( modelParams != null )
+			Reflect.setField(localParams, "modelParams", modelParams);
 		if( Reflect.fields(localParams).length == 0 )
 			localParams = null;
 		return localParams;
@@ -295,6 +308,16 @@ class ConvertFBX2HMD extends Convert {
 			fbx = try hxd.fmt.fbx.Parser.parse(srcBytes) catch (e:Dynamic) throw Std.string(e) + " in " + srcPath;
 		}
 		var hmdout = new hxd.fmt.fbx.HMDOut(srcPath);
+		configureHMDOut(hmdout);
+		hmdout.load(fbx);
+		var isAnim = h3d.anim.Animation.isAnimation(originalFilename);
+		var hmd = hmdout.toHMD(null, !isAnim);
+		var out = new haxe.io.BytesOutput();
+		new hxd.fmt.hmd.Writer(out).write(hmd);
+		save(out.getBytes());
+	}
+
+	public function configureHMDOut( hmdout : hxd.fmt.fbx.HMDOut ) {
 		if (params != null) {
 			if (params.normals)
 				hmdout.generateNormals = true;
@@ -359,16 +382,10 @@ class ConvertFBX2HMD extends Convert {
 			if( localParams.ignoreCollideMaterials != null ) {
 				hmdout.ignoreCollides = localParams.ignoreCollideMaterials;
 			}
-			if( localParams.modelCollides != null ) {
-				hmdout.modelCollides = localParams.modelCollides;
+			if( localParams.modelParams != null ) {
+				hmdout.modelParams = localParams.modelParams;
 			}
 		}
-		hmdout.load(fbx);
-		var isAnim = h3d.anim.Animation.isAnimation(originalFilename);
-		var hmd = hmdout.toHMD(null, !isAnim);
-		var out = new haxe.io.BytesOutput();
-		new hxd.fmt.hmd.Writer(out).write(hmd);
-		save(out.getBytes());
 	}
 
 	static var fileCache = new Map<String, { time : Float, size : Int, value : Dynamic }>();

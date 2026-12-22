@@ -28,6 +28,16 @@ enum abstract ShapeColliderType(String) to String {
 	var Cylinder;
 }
 
+typedef GeneratedLod = {
+	decimation : Float,
+	?lockBorder : Bool,
+}
+
+typedef ModelParams = {
+	?collide : Array<CollideParams>,
+	?lods : Array<GeneratedLod>,
+}
+
 typedef LodParams = {
 	decimation : Float,
 	lockBorder : Bool,
@@ -47,7 +57,7 @@ class HMDOut extends BaseLibrary {
 	public var generateNormals = false;
 	public var generateTangents = false;
 	public var generateCollides : CollideParams;
-	public var modelCollides : Map<String, Array<CollideParams>> = [];
+	public var modelParams : Map<String, ModelParams> = [];
 	public var ignoreCollides : Array<String>;
 	var ignoreCollidesCache : Map<Int,Bool> = [];
 	public var collisionThresholdHeight : Null<Float>;
@@ -770,6 +780,15 @@ class HMDOut extends BaseLibrary {
 		return { g : g, materials : matMap, vbuf : colVBuf, ibufs : ibufs };
 	}
 
+	function getGeneratedLods( model : Model ) : Array<GeneratedLod> {
+		if( model.skin != null || model.isCollider() )
+			return null;
+		var lods = modelParams.get(model.getObjectName())?.lods;
+		if( lods != null )
+			return lods.length == 0 ? null : lods;
+		return lodsDecimation == null ? null : [for( d in lodsDecimation ) { decimation : d }];
+	}
+
 	function getLODInfos( modelName : String ) : { lodLevel : Int , modelName : String } {
 
 		var keyword = "LOD";
@@ -1361,6 +1380,7 @@ class HMDOut extends BaseLibrary {
 			var lodsInfos = getLODInfos(model.name);
 			var lodIndex = lodsInfos.lodLevel;
 			var key = lodsInfos.modelName;
+			var generatedLods = getGeneratedLods(model);
 			if ( lodIndex >= 0 ) {
 				var lods = hlods.get(key);
 				if ( lods == null ) {
@@ -1375,15 +1395,16 @@ class HMDOut extends BaseLibrary {
 				}
 				if( model.props == null ) model.props = [];
 				model.props.push(HasLod);
-			} else if ( lodsDecimation != null && model.skin == null && !model.isCollider() ) {
+			} else if ( generatedLods != null ) {
 				var modelName = model.name;
 				model.name = model.toLODName(0);
 				if( model.props == null ) model.props = [];
 				model.props.push(HasLod);
 				model.lods = [];
 				var lod : LodParams = { decimation : 0.0, lockBorder : true, maxTriangles : Std.int(d.geometries[model.geometry].indexCount / 3), minError : -1. };
-				for ( i => lods in lodsDecimation ) {
-					lod.decimation = lods;
+				for ( i => l in generatedLods ) {
+					lod.decimation = l.decimation;
+					lod.lockBorder = l.lockBorder ?? true;
 					var geom = buildGeom(new hxd.fmt.fbx.Geometry(this, g), skin, dataOut, hasNormalMap || generateTangents, lod);
 					if ( geom == null )
 						continue;
@@ -1477,7 +1498,8 @@ class HMDOut extends BaseLibrary {
 			}
 
 			var mname = model.getObjectName();
-			var mcs = modelCollides.exists(mname) ? modelCollides.get(mname) : [{ useDefault : true }];
+			var mparams = modelParams.get(mname);
+			var mcs = mparams != null && Reflect.hasField(mparams, "collide") ? mparams.collide : [{ useDefault : true }];
 			if( mcs == null || mcs.length == 0 ) {
 				var collider = new EmptyCollider();
 				var colliderId = d.colliders.length;
