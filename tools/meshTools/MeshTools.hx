@@ -12,6 +12,8 @@ class MeshTools {
 				optimize(args);
 			case "simplify":
 				simplify(args);
+			case "simplifyLod":
+				simplifyLod(args);
 			case "vhacd":
 				vhacd(args);
 			default:
@@ -107,6 +109,38 @@ class MeshTools {
 		sys.io.File.saveBytes(args[2], outputData.getBytes());
 	}
 
+	static function simplifyLod(args) {
+		if ( args.length < 3 )
+			exit();
+
+		var input = new haxe.io.BytesInput(sys.io.File.getBytes(args[1]));
+		var stride = input.readInt32();
+		var normalOffset = input.readInt32();
+		var uvOffset = input.readInt32();
+		var decimation = input.readDouble();
+		var lockBorder = input.readByte() != 0;
+		var vertices = input.read(input.readInt32());
+		var materials = [for ( _ in 0...input.readInt32() ) {
+			var length = input.readInt32();
+			length < 0 ? null : input.read(length);
+		}];
+		var lod = hxd.tools.MeshTools.simplifyLod(vertices, stride, normalOffset, uvOffset, materials, decimation, lockBorder);
+
+		var outputData = new haxe.io.BytesBuffer();
+		if ( lod != null ) {
+			outputData.addDouble(lod.error);
+			outputData.addInt32(lod.vertices.length);
+			outputData.add(lod.vertices);
+			outputData.addInt32(lod.materials.length);
+			for ( m in lod.materials ) {
+				outputData.addInt32(m == null ? -1 : m.length);
+				if ( m != null )
+					outputData.add(m);
+			}
+		}
+		sys.io.File.saveBytes(args[2], outputData.getBytes());
+	}
+
 	static function vhacd(args) {
 		if ( args.length < 3 )
 			exit();
@@ -153,6 +187,7 @@ class MeshTools {
 			meshtools mikktspace [input] [ouput] (angle)\n
 			meshtools optimize [input] [output]\n
 			meshtools simplify [input] [output] [targetCount] (deformationFactor)\n
+			meshtools simplifyLod [input] [output]\n
 			meshtools vhacd [input] [output]
 		");
 		Sys.exit(1);
