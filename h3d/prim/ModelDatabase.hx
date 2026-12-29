@@ -27,6 +27,7 @@ class ModelDatabase {
 	public static var GENERATED_LODS = "lods";
 	public static var CULLING_RATIO_CONFIG = "cullingRatio";
 	public static var DYN_BONES_CONFIG = "dynamicBones";
+	public static var DYN_CHAINS_CONFIG = "dynamicChains";
 	public static var COLLIDE_CONFIG = "collide";
 
 	public var defaultProps : { lodConfig : Array<Float>, dynamicBones : Array<Dynamic> } = {
@@ -165,6 +166,24 @@ class ModelDatabase {
 		@:privateAccess input.hmd.cullingScreenRatio = c;
 	}
 
+	function loadDynamicChainsConfig( input : ModelDataInput, data : Dynamic ) {
+		var c : Array<Dynamic> = Reflect.field(data, DYN_CHAINS_CONFIG);
+		if (c == null || input.skin == null)
+			return;
+
+		var skinData = input.skin.getSkinData();
+		skinData.dynamicChains.resize(0);
+		for (conf in c) {
+			var chain = new h3d.anim.skin.DynamicChain(conf.root);
+			chain.load(conf);
+			skinData.dynamicChains.push(chain);
+		}
+		for (chain in skinData.dynamicChains)
+			chain.apply(skinData);
+
+		input.skin.setSkinData(skinData);
+	}
+
 	function loadDynamicBonesConfig( input : ModelDataInput, data : Dynamic ) {
 		var c : Array<Dynamic> = Reflect.field(data, DYN_BONES_CONFIG);
 		if (c == null || input.skin == null)
@@ -185,18 +204,6 @@ class ModelDatabase {
 				continue;
 
 			var newJ = new h3d.anim.Skin.DynamicJoint();
-			newJ.index = j.index;
-			newJ.name = j.name;
-			newJ.bindIndex = j.bindIndex;
-			newJ.splitIndex = j.splitIndex;
-			newJ.defMat = j.defMat;
-			newJ.transPos = j.transPos;
-			newJ.parent = j.parent;
-			newJ.follow = j.follow;
-			newJ.subs = j.subs;
-			newJ.offsets = j.offsets;
-			newJ.offsetRay = j.offsetRay;
-			newJ.retargetAnim = j.retargetAnim;
 			newJ.damping = jConf.damping;
 			newJ.resistance = jConf.resistance;
 			newJ.slackness = jConf.slackness;
@@ -204,14 +211,7 @@ class ModelDatabase {
 			newJ.additive = jConf.additive;
 			newJ.lockAxis = jConf.lockAxis == null ? new Vector(0, 0, 0): new Vector(jConf.lockAxis?.x, jConf.lockAxis?.y, jConf.lockAxis?.z);
 			newJ.globalForce = new Vector(jConf.globalForce.x, jConf.globalForce.y, jConf.globalForce.z);
-			skinData.allJoints[j.index] = newJ;
-
-			j.parent?.subs.push(newJ);
-			j.parent?.subs.remove(j);
-			if (newJ.subs != null) {
-				for (s in newJ.subs)
-					s.parent = newJ;
-			}
+			skinData.replaceJoint(j, newJ);
 		}
 
 		input.skin.setSkinData(skinData);
@@ -328,6 +328,7 @@ class ModelDatabase {
 			return;
 
 		loadLodConfig(input, data);
+		loadDynamicChainsConfig(input, data);
 		loadDynamicBonesConfig(input, data);
 		loadCullingRatio(input, data);
 	}

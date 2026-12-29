@@ -31,6 +31,7 @@ class Skin {
 	public var rootJoints(default,null) : Array<Joint>;
 	public var namedJoints(default,null) : Map<String,Joint>;
 	public var allJoints(default,null) : Array<Joint>;
+	public var dynamicChains(default,null) : Array<h3d.anim.skin.DynamicChain> = [];
 	public var boundJoints(default, null) : Array<Joint>;
 	#if !(dataOnly || macro)
 	public var primitive : h3d.prim.Primitive;
@@ -60,6 +61,29 @@ class Skin {
 		for( j in joints )
 			if( j.name != null )
 				namedJoints.set(j.name, j);
+	}
+
+	public function replaceJoint( joint : Joint, newJoint : Joint ) {
+		newJoint.index = joint.index;
+		newJoint.name = joint.name;
+		newJoint.bindIndex = joint.bindIndex;
+		newJoint.splitIndex = joint.splitIndex;
+		newJoint.defMat = joint.defMat;
+		newJoint.transPos = joint.transPos;
+		newJoint.parent = joint.parent;
+		newJoint.follow = joint.follow;
+		newJoint.subs = joint.subs;
+		newJoint.offsets = joint.offsets;
+		newJoint.offsetRay = joint.offsetRay;
+		newJoint.retargetAnim = joint.retargetAnim;
+
+		allJoints[joint.index] = newJoint;
+		if( joint.parent != null ) {
+			var siblings = joint.parent.subs;
+			siblings[siblings.indexOf(joint)] = newJoint;
+		}
+		for( s in joint.subs )
+			s.parent = newJoint;
 	}
 
 	public inline function addInfluence( vid : Int, j : Joint, w : Float ) {
