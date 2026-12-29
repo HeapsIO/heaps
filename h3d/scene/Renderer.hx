@@ -28,6 +28,7 @@ class Renderer extends hxd.impl.AnyProps {
 	var backToFront : h3d.pass.PassList -> Void;
 	var debugging = false;
 	var processing = false;
+	public var onMark : Array<(id: String) -> Void> = [];
 
 	#if (editor || editor_hl)
 	public var showEditorGuides = false;
@@ -67,6 +68,9 @@ class Renderer extends hxd.impl.AnyProps {
 	}
 
 	function mark(id: String) {
+		for (cb in onMark) {
+			cb(id);
+		}
 	}
 
 	/**

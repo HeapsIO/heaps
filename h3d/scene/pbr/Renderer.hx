@@ -1056,6 +1056,7 @@ class Renderer extends h3d.scene.Renderer {
 	}
 
 	override function mark(step : String) {
+		super.mark(step);
 		#if render_graph
 		h3d.impl.RenderGraph.mark(step);
 		#end
