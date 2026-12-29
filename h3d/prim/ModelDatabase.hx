@@ -174,7 +174,7 @@ class ModelDatabase {
 		var skinData = input.skin.getSkinData();
 		skinData.dynamicChains.resize(0);
 		for (conf in c) {
-			var chain = new h3d.anim.skin.DynamicChain(conf.root);
+			var chain = new h3d.anim.skin.DynamicChain(conf.anchor);
 			chain.load(conf);
 			skinData.dynamicChains.push(chain);
 		}
@@ -256,26 +256,51 @@ class ModelDatabase {
 			Reflect.setField(data, CULLING_RATIO_CONFIG, cullingRatio);
 	}
 
+	function saveDynamicChainsConfig( input : ModelDataInput, data : Dynamic ) {
+		if (input.skin == null)
+			return;
+
+		var chains = input.skin.getSkinData().dynamicChains;
+		if (chains.length == 0)
+			Reflect.deleteField(data, DYN_CHAINS_CONFIG);
+		else
+			Reflect.setField(data, DYN_CHAINS_CONFIG, [for (c in chains) c.save()]);
+	}
+
 	function saveDynamicBonesConfig( input : ModelDataInput, data : Dynamic ) {
 		if (input.skin == null)
 			return;
 
+		function getJointConf(name : String, j : h3d.anim.Skin.DynamicJoint) {
+			return {
+				name: name,
+				slackness: j.slackness,
+				stiffness: j.stiffness,
+				resistance: j.resistance,
+				damping: j.damping,
+				additive: j.additive,
+				globalForce: j.globalForce,
+				lockAxis: j.lockAxis
+			};
+		}
+
+		var skinData = input.skin.getSkinData();
+		var chainConfs = new Map<String, Dynamic>();
+		for (chain in skinData.dynamicChains) {
+			for (j in chain.getJoints(skinData))
+				chainConfs.set(j.joint.name, getJointConf(j.joint.name, chain.makeJoint()));
+		}
+
 		var dynamicJoints = [];
-		for (j in input.skin.getSkinData().allJoints) {
+		for (j in skinData.allJoints) {
 			var dynJ = Std.downcast(j, h3d.anim.Skin.DynamicJoint);
 			if (dynJ == null)
 				continue;
 
-			dynamicJoints.push({
-				name: dynJ.name,
-				slackness: dynJ.slackness,
-				stiffness: dynJ.stiffness,
-				resistance: dynJ.resistance,
-				damping: dynJ.damping,
-				additive: dynJ.additive,
-				globalForce: dynJ.globalForce,
-				lockAxis: dynJ.lockAxis
-			});
+			var jConf = getJointConf(dynJ.name, dynJ);
+			var chainConf = chainConfs.get(dynJ.name);
+			if (chainConf == null || haxe.Json.stringify(chainConf) != haxe.Json.stringify(jConf))
+				dynamicJoints.push(jConf);
 		}
 
 		var isDefaultConfig = true;
@@ -285,8 +310,10 @@ class ModelDatabase {
 				defaultConfig = [];
 
 			var tmpMap = new Map<String, Dynamic>();
-			for (j in defaultConfig)
-				tmpMap.set(j.name, j);
+			for (j in defaultConfig) {
+				if (!chainConfs.exists(j.name))
+					tmpMap.set(j.name, j);
+			}
 			for (jConf in dynamicJoints) {
 				var def = tmpMap.get(jConf.name);
 				if (def == null || haxe.Json.stringify(def) != haxe.Json.stringify(jConf)) {
@@ -339,6 +366,7 @@ class ModelDatabase {
 			data = {};
 
 		saveLodConfig(input, data);
+		saveDynamicChainsConfig(input, data);
 		saveDynamicBonesConfig(input, data);
 		saveCollideConfig(input, data);
 		saveCullingRatio(input, data);
