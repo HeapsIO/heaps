@@ -1,72 +1,7 @@
 package h3d.anim;
 
-class Joint {
-
-	public var index : Int;
-	public var name : String;
-	public var bindIndex : Int;
-	public var splitIndex : Int;
-	public var defMat : h3d.Matrix; // the default bone matrix
-	public var transPos : h3d.Matrix; // inverse pose matrix
-	public var parent : Joint;
-	public var follow : Joint;
-	public var subs : Array<Joint>;
-
-	public var offsets : h3d.col.Bounds;
-	public var offsetRay : Float;
-
-	/**
-		When animated, we will use the default bind pose translation instead of the animated translation,
-		enabling retargeting on a skeleton with different proportions
-	**/
-	public var retargetAnim : Bool;
-
-	public function new() {
-		bindIndex = -1;
-		splitIndex = -1;
-		subs = [];
-	}
-
-	public function shouldReceiveAnimation() {
-		return true;
-	}
-
-	#if !macro
-	public function makeRuntimeData() {
-		return new h3d.scene.Skin.JointData();
-	}
-	#end
-}
-
-class DynamicJoint extends Joint {
-	public static var SLEEP_THRESHOLD : Float = 0.0001;
-	public static var MAX_THRESHOLD : Float = 1 * 10e5;
-
-	// Global parameters
-	public var globalForce : Vector = new Vector(0.0, 0.0, 0.0);
-
-	// Parameters
-	public var additive : Bool = false;
-	public var lockAxis : h3d.Vector = new Vector(0, 0, 0);
-	public var damping : Float = 1;
-	public var stiffness : Float = 1;
-	public var resistance : Float = 1;
-	public var slackness : Float = 0;
-
-	public function new() {
-		super();
-	}
-
-	public override function shouldReceiveAnimation() {
-		return additive;
-	}
-
-	#if !macro
-	public override function makeRuntimeData() {
-		return new h3d.scene.Skin.DynamicJointData();
-	}
-	#end
-}
+typedef Joint = h3d.anim.skin.Joint;
+typedef DynamicJoint = h3d.anim.skin.DynamicJoint;
 
 private class Permut {
 	public var joints : Array<Joint>;
