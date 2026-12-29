@@ -53,7 +53,7 @@ class TextWidget extends Object
 	}
 }
 
-class Text extends hxd.App {
+class Texts extends hxd.App {
 
 	var textWidgets:Array<TextWidget> = [];
 	var resizeWidgets: Array<TextWidget> = [];
@@ -246,7 +246,7 @@ class Text extends hxd.App {
 
 	static function main() {
 		hxd.Res.initEmbed();
-		new Text();
+		new Texts();
 	}
 
 }
