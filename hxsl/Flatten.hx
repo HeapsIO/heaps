@@ -109,6 +109,8 @@ class Flatten {
 	function mkMult( e : TExpr, by : Int, pos ) {
 		if( by == 1 )
 			return e;
+		if( e.e.match(TBinop(_)) )
+			e = { e : TParenthesis(e), t : e.t, p : e.p };
 		return mkOp(e,by,(x,y) -> x * y,OpMult,pos);
 	}
 
@@ -190,6 +192,10 @@ class Flatten {
 			switch( e.t ) {
 			case TFloat:
 				readField(expr, pos, 1);
+			case TInt:
+				floatBitsToInt(readField(expr, pos, 1));
+			case TBool:
+				{ e : TParenthesis({ e : TBinop(OpNotEq, readField(expr, pos, 1), { e : TConst(CFloat(0)), t : TFloat, p : e.p }), t : TBool, p : e.p }), t : TBool, p : e.p };
 			case TBytes(size):
 				{ e : TCall({ e : TGlobal(UnpackSnorm4x8), p : e.p, t : TVec(size, VFloat) }, [
 					floatBitsToUint(readField(expr, pos, 1))

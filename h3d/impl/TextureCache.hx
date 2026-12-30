@@ -4,6 +4,10 @@ class TextureCache {
 	static var checkFlags : Int = -1;
 	var cache : Array<h3d.mat.Texture>;
 	var position : Int = 0;
+	var extraStart : Int = -1;
+	var freeTransients : Array<h3d.mat.Texture> = [];
+	var expiringTransients : Array<h3d.mat.Texture> = [];
+	var transientsInUse = 0;
 	var defaultDepthBuffer : h3d.mat.Texture;
 	public var defaultFormat : hxd.PixelFormat;
 
@@ -36,7 +40,32 @@ class TextureCache {
 		cache[index] = t;
 	}
 
+	public function beginExtra() {
+		if( extraStart >= 0 ) throw "Extra pass already started";
+		extraStart = position;
+	}
+
+	public function endExtra() {
+		if( extraStart < 0 ) throw "No extra pass started";
+		position = extraStart;
+		extraStart = -1;
+	}
+
 	public function begin() {
+		if( extraStart >= 0 ) {
+			position = extraStart;
+			return;
+		}
+		if( transientsInUse != 0 ) {
+			transientsInUse = 0;
+			throw "Transient target not released";
+		}
+		for( t in expiringTransients )
+			t.dispose();
+		expiringTransients.resize(0);
+		var tmp = expiringTransients;
+		expiringTransients = freeTransients;
+		freeTransients = tmp;
 		// dispose extra textures we didn't use in previous run
 		while( cache.length > position ) {
 			var t = cache.pop();
@@ -80,16 +109,20 @@ class TextureCache {
 			t.dispose();
 			t = null;
 		}
-		var allocFlags = flags == null ? [] : flags.copy();
-		if ( !allocFlags.contains(Target) )
-			allocFlags.push(Target);
-		var isArray = !allocFlags.contains(Cube) && (layers > 1 || allocFlags.contains(IsArray));
-		var newt : h3d.mat.Texture = isArray ? new h3d.mat.TextureArray(width, height, layers, allocFlags, format) : new h3d.mat.Texture(width, height, allocFlags, format);
+		var newt = createTarget(width, height, format, flags, layers);
 		if( t != null )
 			cache.insert(position,newt);
 		else
 			cache[position] = newt;
 		return newt;
+	}
+
+	function createTarget( width : Int, height : Int, format : hxd.PixelFormat, flags : Array<h3d.mat.Data.TextureFlags>, layers : Int ) : h3d.mat.Texture {
+		var allocFlags = flags == null ? [] : flags.copy();
+		if ( !allocFlags.contains(Target) )
+			allocFlags.push(Target);
+		var isArray = !allocFlags.contains(Cube) && (layers > 1 || allocFlags.contains(IsArray));
+		return isArray ? new h3d.mat.TextureArray(width, height, layers, allocFlags, format) : new h3d.mat.Texture(width, height, allocFlags, format);
 	}
 
 	public function allocTarget( name : String, width : Int, height : Int, defaultDepth=true, ?format:hxd.PixelFormat, flags : Array<h3d.mat.Data.TextureFlags> = null, layers = 1 ) {
@@ -109,6 +142,34 @@ class TextureCache {
 		return t;
 	}
 
+	public function allocTransientTarget( name : String, width : Int, height : Int, defaultDepth=true, ?format:hxd.PixelFormat, flags : Array<h3d.mat.Data.TextureFlags> = null, layers = 1 ) {
+		if( format == null ) format = defaultFormat;
+		var t = findTransient(freeTransients, width, height, format, flags, layers);
+		if( t == null )
+			t = findTransient(expiringTransients, width, height, format, flags, layers);
+		if( t == null )
+			t = createTarget(width, height, format, flags, layers);
+		t.depthBuffer = defaultDepth ? defaultDepthBuffer : null;
+		t.setName(name);
+		transientsInUse++;
+		return t;
+	}
+
+	function findTransient( list : Array<h3d.mat.Texture>, width : Int, height : Int, format : hxd.PixelFormat, flags : Array<h3d.mat.Data.TextureFlags>, layers : Int ) {
+		var layerCount = targetLayerCount(flags, layers);
+		for( t in list )
+			if( !t.isDisposed() && t.width == width && t.height == height && t.format == format && t.layerCount == layerCount && matchTargetFlags(t, flags, layers) ) {
+				list.remove(t);
+				return t;
+			}
+		return null;
+	}
+
+	public function releaseTransientTarget( t : h3d.mat.Texture ) {
+		transientsInUse--;
+		freeTransients.push(t);
+	}
+
 	public function allocTargetScale( name : String, scale : Float, defaultDepth=true, ?format:hxd.PixelFormat, flags : Array<h3d.mat.Data.TextureFlags> = null, layers = 1 ) {
 		var e = h3d.Engine.getCurrent();
 		return allocTarget(name, Math.ceil(e.width * scale), Math.ceil(e.height * scale), defaultDepth, format, flags, layers);
@@ -122,6 +183,13 @@ class TextureCache {
 		for( t in cache )
 			t.dispose();
 		cache = [];
+		for( t in freeTransients )
+			t.dispose();
+		for( t in expiringTransients )
+			t.dispose();
+		freeTransients.resize(0);
+		expiringTransients.resize(0);
+		transientsInUse = 0;
 	}
 
 }

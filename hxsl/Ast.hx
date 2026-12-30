@@ -615,13 +615,11 @@ class Tools {
 			return hasSideEffect(e) || hasSideEffect(index);
 		case TConst(_), TVar(_), TGlobal(_):
 			return false;
-		case TCall({ e : TGlobal(SetLayout) },_):
-			return true;
 		case TCall(e, pl):
 			switch( e.e ) {
-			case TGlobal( ImageStore | AtomicAdd | AtomicAnd | AtomicOr | GroupMemoryBarrier | ResolveSampler | ResolveBuffer ):
-				return true;
 			case TGlobal(g):
+				if( Tools2.hasSideEffect(g) )
+					return true;
 			default:
 				return true;
 			}
@@ -849,6 +847,13 @@ class Tools2 {
 
 	public static function toString( g : TGlobal ) {
 		return NAMES[g.getIndex()];
+	}
+
+	public static function hasSideEffect( g : TGlobal ) {
+		return switch( g ) {
+		case SetLayout, ImageStore, AtomicAdd, AtomicAnd, AtomicOr, GroupMemoryBarrier, ResolveSampler, ResolveBuffer: true;
+		default: false;
+		}
 	}
 
 }

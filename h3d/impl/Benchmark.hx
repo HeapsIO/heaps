@@ -62,6 +62,8 @@ class Benchmark extends h2d.Graphics {
 	public var height = 16;
 	public var textColor = 0;
 	public var colors = new Array<Int>();
+	public var saturation = 1.0;
+	public var lightness = 1.0;
 	public var font : h2d.Font;
 
 	public var recalTime = 1e9;
@@ -293,6 +295,12 @@ class Benchmark extends h2d.Graphics {
 		var space = 57;
 		width -= space;
 
+		var fillColor = new h3d.Vector();
+		var colorMatrix = new h3d.Matrix();
+		colorMatrix.identity();
+		colorMatrix.colorSaturate(saturation - 1);
+		colorMatrix.scale(lightness, lightness, lightness);
+
 		var count = 0;
 		var xPos = 0;
 		var curTime = 0.;
@@ -311,7 +319,9 @@ class Benchmark extends h2d.Graphics {
 			curTime += s.time;
 			var xEnd = Math.ceil(width * (curTime / totalTime));
 			var xSize = xEnd - xPos;
-			beginFill(colors[count]);
+			fillColor.setColor(colors[count]);
+			fillColor.transform(colorMatrix);
+			beginFill(fillColor.toColor());
 			drawRect(xPos, 0, xSize, height);
 
 			var l = allocLabel(count);

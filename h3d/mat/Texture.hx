@@ -318,6 +318,14 @@ class Texture {
 					engine.popTarget();
 				}
 			}
+		} else if( format.match(RGBA32F | R32F | R16U) ) {
+			var p = hxd.Pixels.alloc(width, height, format);
+			var c = h3d.Vector4.fromColor(color);
+			c.w = hxd.Math.clamp(alpha);
+			for( y in 0...height )
+				for( x in 0...width )
+					p.setPixelF(x, y, c);
+			uploadClearPixels(p, layer);
 		} else {
 			var p = hxd.Pixels.alloc(width, height, nativeFormat);
 			var k = 0;
@@ -339,13 +347,17 @@ class Texture {
 				p.bytes.set(k++,b);
 				p.bytes.set(k++,a);
 			}
-			if( layer < 0 ) {
-				for( i in 0...layerCount )
-					uploadPixels(p, 0, i);
-			} else
-				uploadPixels(p, 0, layer);
-			p.dispose();
+			uploadClearPixels(p, layer);
 		}
+	}
+
+	function uploadClearPixels( p : hxd.Pixels, layer : Int ) {
+		if( layer < 0 ) {
+			for( i in 0...layerCount )
+				uploadPixels(p, 0, i);
+		} else
+			uploadPixels(p, 0, layer);
+		p.dispose();
 	}
 
 	public function setResidentMip( mip : Int ) {

@@ -20,6 +20,14 @@ class LocalEntry extends FileEntry {
 	}
 
 	override function getBytes() : haxe.io.Bytes {
+		#if sys
+		if( originalFile != null && file != originalFile ) {
+			for( i in 0...4 ) {
+				try return sys.io.File.getBytes(file) catch( e : Dynamic ) {}
+				Sys.sleep(0.01 * (i + 1));
+			}
+		}
+		#end
 		return sys.io.File.getBytes(file);
 	}
 

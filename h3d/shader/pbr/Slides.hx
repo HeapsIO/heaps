@@ -15,9 +15,19 @@ enum abstract DebugMode(Int) {
 	var Clusters = 11;
 }
 
+private final LABEL_NAMES = [
+	"Albedo", "Normal", "Depth",
+	"Metalness", "Roughness", "Ambient Occlusion",
+	"Emissive", "Shadow Map", "Velocity",
+	"Translucency", "Light Clusters",
+];
+
 class Slides extends ScreenShader {
 
 	static var SRC = {
+
+		final COLUMNS : Int = 3;
+		final ROWS : Int = 4;
 
 		var albedo : Vec3;
 		var depth : Float;
@@ -126,12 +136,12 @@ class Slides extends ScreenShader {
 
 		function fragment() {
 			var color : Vec3;
-			var x = input.uv.x * 3;
-			var y = input.uv.y * 4;
+			var x = input.uv.x * COLUMNS;
+			var y = input.uv.y * ROWS;
 			if( smode == 0 )
 				color = getColor(x,y);
 			else
-				color = getColor( (smode - 1)%3 + input.uv.x, int((smode - 1) / 3) + input.uv.y );
+				color = getColor( (smode - 1)%COLUMNS + input.uv.x, int((smode - 1) / COLUMNS) + input.uv.y );
 			pixelColor = vec4(color, 1.);
 		}
 	};
@@ -140,5 +150,43 @@ class Slides extends ScreenShader {
 
 	function get_mode() : DebugMode { return cast smode; }
 	function set_mode(m:DebugMode) { smode = cast m; return m; }
+
+}
+
+class SlidesLabels extends h2d.Scene {
+
+	public static final COLUMNS = 3;
+	public static final ROWS = 4;
+
+	var labels : Array<h2d.Flow> = [];
+
+	public function new() {
+		super();
+		for( name in LABEL_NAMES ) {
+			var label = new h2d.Flow(this);
+			label.backgroundTile = h2d.Tile.fromColor(0, 1, 1, 0.7);
+			var text = new h2d.Text(hxd.res.DefaultFont.get(), label);
+			text.text = name;
+			labels.push(label);
+		}
+	}
+
+	public static function getModeAt( u : Float, v : Float ) : DebugMode {
+		var column = Std.int(u * COLUMNS);
+		var row = Std.int(v * ROWS);
+		var index = row * COLUMNS + column;
+		return index < LABEL_NAMES.length ? cast index + 1 : Full;
+	}
+
+	override function render( engine : h3d.Engine ) {
+		checkResize();
+		for( i => label in labels ) {
+			var column = i % COLUMNS;
+			var row = Std.int(i / COLUMNS);
+			label.x = Math.ceil(column * width / COLUMNS);
+			label.y = Math.floor((row + 1) * height / ROWS) - label.outerHeight;
+		}
+		super.render(engine);
+	}
 
 }

@@ -28,6 +28,7 @@ class Renderer extends hxd.impl.AnyProps {
 	var backToFront : h3d.pass.PassList -> Void;
 	var debugging = false;
 	var processing = false;
+	public var onMark : Array<(id: String) -> Void> = [];
 
 	#if (editor || editor_hl)
 	public var showEditorGuides = false;
@@ -67,6 +68,9 @@ class Renderer extends hxd.impl.AnyProps {
 	}
 
 	function mark(id: String) {
+		for (cb in onMark) {
+			cb(id);
+		}
 	}
 
 	/**
@@ -139,6 +143,14 @@ class Renderer extends hxd.impl.AnyProps {
 		return ctx.textures.allocTarget(name, Math.round(ctx.renderResolutionWidth * size), Math.round(ctx.renderResolutionHeight * size), depth, format, flags, layers);
 	}
 
+	inline function allocTransientTarget( name : String, depth = true, size = 1., ?format, ?flags : Array<h3d.mat.Data.TextureFlags>, layers = 1 ) {
+		return ctx.textures.allocTransientTarget(name, Math.round(ctx.renderResolutionWidth * size), Math.round(ctx.renderResolutionHeight * size), depth, format, flags, layers);
+	}
+
+	inline function releaseTransientTarget( t : h3d.mat.Texture ) {
+		ctx.textures.releaseTransientTarget(t);
+	}
+
 	function copy( from, to, ?blend ) {
 		h3d.pass.Copy.run(from, to, blend);
 	}
@@ -192,6 +204,9 @@ class Renderer extends hxd.impl.AnyProps {
 		throw "Not implemented";
 	}
 
+	function beginRender() {
+	}
+
 	public function start() {
 	}
 
@@ -216,6 +231,8 @@ class Renderer extends hxd.impl.AnyProps {
 		for( p in passes )
 			passObjects.set(p.name, p);
 		ctx.textures.begin();
+		beginRender();
+		ctx.dispatchPass();
 		if( ctx.computingStatic )
 			computeStatic();
 		else

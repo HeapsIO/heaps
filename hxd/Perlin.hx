@@ -30,7 +30,7 @@ class Perlin {
 	}
 
 	inline function gradient3DAt( x : Float, y : Float, z : Float, ix : Int, iy : Int, iz : Int, seed : Int ) {
-		var index = seed * 1013 + (ix % repeat) * 1619 + (iy % repeat) * 31337 + iz * 6971;
+		var index = seed * 1013 + (ix % repeat) * 1619 + (iy % repeat) * 31337 + (iz % repeat) * 6971;
 		index = ((index ^ (index >>> 8)) & 0xFF);
 		index <<= 2;
 		var gx = gradients[index];

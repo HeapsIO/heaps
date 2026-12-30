@@ -18,7 +18,8 @@ class ProjectedShadowMap extends Shadows {
 		return "projectedShadowMap";
 	}
 
-	function updateCamera() {
+	override function updateCullingViews() {
+		addCullingView(getView(0), lightCamera.m);
 	}
 
 	override function set_mode(m:Shadows.RenderMode) {
@@ -93,7 +94,7 @@ class ProjectedShadowMap extends Shadows {
 		if( !enabled )
 			return;
 
-		updateCamera();
+		syncCamera();
 		if( !filterPasses(passes) )
 			return;
 
@@ -112,16 +113,21 @@ class ProjectedShadowMap extends Shadows {
 
 		var computingStatic = ctx.computingStatic || updateStatic;
 
-		var texture = ctx.textures.allocTarget(targetName(), size, size, false, Depth32);
+		var copied = computingStatic || blur.radius > 0;
+		var texture = copied ? ctx.textures.allocTransientTarget(targetName(), size, size, false, Depth32) : ctx.textures.allocTarget(targetName(), size, size, false, Depth32);
 		texture.filter = Nearest;
 		ctx.engine.pushDepth(texture);
 		ctx.engine.clear(null, 1);
+		var prevCurrentView = ctx.currentView;
+		ctx.setCurrentView(getView(0));
 		super.draw(passes, sort);
+		ctx.setCurrentView(prevCurrentView);
 		ctx.engine.popTarget();
 
-		if( computingStatic || blur.radius > 0 ) {
+		if( copied ) {
 			var tmp = computingStatic ? createStaticTexture() : ctx.textures.allocTarget(targetName() + "Float", size, size, false, format);
 			h3d.pass.Copy.run(texture, tmp);
+			ctx.textures.releaseTransientTarget(texture);
 			texture = tmp;
 		}
 

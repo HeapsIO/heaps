@@ -256,12 +256,6 @@ class GPUMeshBatch extends MeshBatch {
 		if ( instanceCount == 0 || (cullingCollider != null && !cullingCollider.inFrustum(ctx.camera.frustum)) )
 			return;
 		super.emit(ctx);
-		if ( cullingPass == null ) {
-			dispatch(ctx);
-			return;
-		}
-		if ( gpuCullingEnabled )
-			ctx.getCameraFrustumBuffer();
 		ctx.emitDispatch(this, cullingPass);
 	}
 

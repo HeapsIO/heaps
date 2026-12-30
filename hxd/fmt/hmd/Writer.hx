@@ -46,12 +46,9 @@ class Writer {
 			out.writeByte(0xFF);
 			return;
 		}
-		#if js
-		out.writeByte(haxe.io.Bytes.ofString(name).length);
-		#else
-		out.writeByte(name.length);
-		#end
-		out.writeString(name);
+		var bytes = haxe.io.Bytes.ofString(name);
+		out.writeByte(bytes.length);
+		out.write(bytes);
  	}
 
 	inline function writeFloat( f : Float ) {

@@ -24,8 +24,10 @@ class ModelDatabase {
 	public static var DEFAULT_CONFIG_ENTRY = "default";
 
 	public static var LOD_CONFIG = "lodConfig";
+	public static var GENERATED_LODS = "lods";
 	public static var CULLING_RATIO_CONFIG = "cullingRatio";
 	public static var DYN_BONES_CONFIG = "dynamicBones";
+	public static var DYN_CHAINS_CONFIG = "dynamicChains";
 	public static var COLLIDE_CONFIG = "collide";
 
 	public var defaultProps : { lodConfig : Array<Float>, dynamicBones : Array<Dynamic> } = {
@@ -164,6 +166,24 @@ class ModelDatabase {
 		@:privateAccess input.hmd.cullingScreenRatio = c;
 	}
 
+	function loadDynamicChainsConfig( input : ModelDataInput, data : Dynamic ) {
+		var c : Array<Dynamic> = Reflect.field(data, DYN_CHAINS_CONFIG);
+		if (c == null || input.skin == null)
+			return;
+
+		var skinData = input.skin.getSkinData();
+		skinData.dynamicChains.resize(0);
+		for (conf in c) {
+			var chain = new h3d.anim.skin.DynamicChain(conf.anchor);
+			chain.load(conf);
+			skinData.dynamicChains.push(chain);
+		}
+		for (chain in skinData.dynamicChains)
+			chain.apply(skinData);
+
+		input.skin.setSkinData(skinData);
+	}
+
 	function loadDynamicBonesConfig( input : ModelDataInput, data : Dynamic ) {
 		var c : Array<Dynamic> = Reflect.field(data, DYN_BONES_CONFIG);
 		if (c == null || input.skin == null)
@@ -184,18 +204,6 @@ class ModelDatabase {
 				continue;
 
 			var newJ = new h3d.anim.Skin.DynamicJoint();
-			newJ.index = j.index;
-			newJ.name = j.name;
-			newJ.bindIndex = j.bindIndex;
-			newJ.splitIndex = j.splitIndex;
-			newJ.defMat = j.defMat;
-			newJ.transPos = j.transPos;
-			newJ.parent = j.parent;
-			newJ.follow = j.follow;
-			newJ.subs = j.subs;
-			newJ.offsets = j.offsets;
-			newJ.offsetRay = j.offsetRay;
-			newJ.retargetAnim = j.retargetAnim;
 			newJ.damping = jConf.damping;
 			newJ.resistance = jConf.resistance;
 			newJ.slackness = jConf.slackness;
@@ -203,14 +211,7 @@ class ModelDatabase {
 			newJ.additive = jConf.additive;
 			newJ.lockAxis = jConf.lockAxis == null ? new Vector(0, 0, 0): new Vector(jConf.lockAxis?.x, jConf.lockAxis?.y, jConf.lockAxis?.z);
 			newJ.globalForce = new Vector(jConf.globalForce.x, jConf.globalForce.y, jConf.globalForce.z);
-			skinData.allJoints[j.index] = newJ;
-
-			j.parent?.subs.push(newJ);
-			j.parent?.subs.remove(j);
-			if (newJ.subs != null) {
-				for (s in newJ.subs)
-					s.parent = newJ;
-			}
+			skinData.replaceJoint(j, newJ);
 		}
 
 		input.skin.setSkinData(skinData);
@@ -255,26 +256,51 @@ class ModelDatabase {
 			Reflect.setField(data, CULLING_RATIO_CONFIG, cullingRatio);
 	}
 
+	function saveDynamicChainsConfig( input : ModelDataInput, data : Dynamic ) {
+		if (input.skin == null)
+			return;
+
+		var chains = input.skin.getSkinData().dynamicChains;
+		if (chains.length == 0)
+			Reflect.deleteField(data, DYN_CHAINS_CONFIG);
+		else
+			Reflect.setField(data, DYN_CHAINS_CONFIG, [for (c in chains) c.save()]);
+	}
+
 	function saveDynamicBonesConfig( input : ModelDataInput, data : Dynamic ) {
 		if (input.skin == null)
 			return;
 
+		function getJointConf(name : String, j : h3d.anim.Skin.DynamicJoint) {
+			return {
+				name: name,
+				slackness: j.slackness,
+				stiffness: j.stiffness,
+				resistance: j.resistance,
+				damping: j.damping,
+				additive: j.additive,
+				globalForce: j.globalForce,
+				lockAxis: j.lockAxis
+			};
+		}
+
+		var skinData = input.skin.getSkinData();
+		var chainConfs = new Map<String, Dynamic>();
+		for (chain in skinData.dynamicChains) {
+			for (j in chain.getJoints(skinData))
+				chainConfs.set(j.joint.name, getJointConf(j.joint.name, chain.makeJoint()));
+		}
+
 		var dynamicJoints = [];
-		for (j in input.skin.getSkinData().allJoints) {
+		for (j in skinData.allJoints) {
 			var dynJ = Std.downcast(j, h3d.anim.Skin.DynamicJoint);
 			if (dynJ == null)
 				continue;
 
-			dynamicJoints.push({
-				name: dynJ.name,
-				slackness: dynJ.slackness,
-				stiffness: dynJ.stiffness,
-				resistance: dynJ.resistance,
-				damping: dynJ.damping,
-				additive: dynJ.additive,
-				globalForce: dynJ.globalForce,
-				lockAxis: dynJ.lockAxis
-			});
+			var jConf = getJointConf(dynJ.name, dynJ);
+			var chainConf = chainConfs.get(dynJ.name);
+			if (chainConf == null || haxe.Json.stringify(chainConf) != haxe.Json.stringify(jConf))
+				dynamicJoints.push(jConf);
 		}
 
 		var isDefaultConfig = true;
@@ -284,8 +310,10 @@ class ModelDatabase {
 				defaultConfig = [];
 
 			var tmpMap = new Map<String, Dynamic>();
-			for (j in defaultConfig)
-				tmpMap.set(j.name, j);
+			for (j in defaultConfig) {
+				if (!chainConfs.exists(j.name))
+					tmpMap.set(j.name, j);
+			}
 			for (jConf in dynamicJoints) {
 				var def = tmpMap.get(jConf.name);
 				if (def == null || haxe.Json.stringify(def) != haxe.Json.stringify(jConf)) {
@@ -327,6 +355,7 @@ class ModelDatabase {
 			return;
 
 		loadLodConfig(input, data);
+		loadDynamicChainsConfig(input, data);
 		loadDynamicBonesConfig(input, data);
 		loadCullingRatio(input, data);
 	}
@@ -337,6 +366,7 @@ class ModelDatabase {
 			data = {};
 
 		saveLodConfig(input, data);
+		saveDynamicChainsConfig(input, data);
 		saveDynamicBonesConfig(input, data);
 		saveCollideConfig(input, data);
 		saveCullingRatio(input, data);

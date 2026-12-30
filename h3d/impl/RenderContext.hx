@@ -34,6 +34,14 @@ class RenderContext {
 			throw "Context has changed";
 	}
 
+	public function beginExtraPass() {
+		textures.beginExtra();
+	}
+
+	public function endExtraPass() {
+		textures.endExtra();
+	}
+
 	public function dispose() {
 		textures.dispose();
 	}

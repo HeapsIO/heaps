@@ -28,6 +28,23 @@ enum abstract ShapeColliderType(String) to String {
 	var Cylinder;
 }
 
+typedef GeneratedLod = {
+	decimation : Float,
+	?lockBorder : Bool,
+}
+
+typedef ModelParams = {
+	?collide : Array<CollideParams>,
+	?lods : Array<GeneratedLod>,
+}
+
+typedef LodParams = {
+	decimation : Float,
+	lockBorder : Bool,
+	maxTriangles : Int,
+	minError : Float,
+}
+
 class HMDOut extends BaseLibrary {
 	var d : Data;
 	var dataOut : haxe.io.BytesOutput;
@@ -40,7 +57,7 @@ class HMDOut extends BaseLibrary {
 	public var generateNormals = false;
 	public var generateTangents = false;
 	public var generateCollides : CollideParams;
-	public var modelCollides : Map<String, Array<CollideParams>> = [];
+	public var modelParams : Map<String, ModelParams> = [];
 	public var ignoreCollides : Array<String>;
 	var ignoreCollidesCache : Map<Int,Bool> = [];
 	public var collisionThresholdHeight : Null<Float>;
@@ -48,6 +65,7 @@ class HMDOut extends BaseLibrary {
 	public var noCollision : Null<Bool>;
 	public var lowPrecConfig : Map<String,Precision>;
 	public var lodsDecimation : Array<Float>;
+	public var lodsLegacy : Bool = false;
 	public var maxUVs : Int = 0;
 	public var noColor : Bool = false;
 
@@ -240,7 +258,50 @@ class HMDOut extends BaseLibrary {
 		return optimizedVbuf;
 	}
 
-	function buildGeom( geom : hxd.fmt.fbx.Geometry, skin : h3d.anim.Skin, dataOut : haxe.io.BytesOutput, genTangents : Bool, decimationFactor : Float = 0.0 ) {
+	function simplifyLod( vbuf : hxd.FloatBuffer, format : hxd.BufferFormat, ibufs : Array<Array<Int>>, decimation : Float, lockBorder : Bool ) : { vbuf : hxd.FloatBuffer, triangles : Int, error : Float } {
+		var vertices = haxe.io.Bytes.alloc(vbuf.length << 2);
+		for( i in 0...vbuf.length )
+			vertices.setFloat(i << 2, vbuf[i]);
+		var materials = [];
+		for( idx in ibufs ) {
+			var bytes = null;
+			if( idx != null ) {
+				bytes = haxe.io.Bytes.alloc(idx.length << 2);
+				for( i => v in idx )
+					bytes.setInt32(i << 2, v);
+			}
+			materials.push(bytes);
+		}
+		var attributes : Array<hxd.tools.MeshTools.LodAttribute> = [];
+		var offset = 0;
+		for( input in format.getInputs() ) {
+			var size = input.type.getSize();
+			switch( input.name ) {
+			case "normal": attributes.push({ offset : offset, size : size, weight : 0.5, normalize : true });
+			case "uv": attributes.push({ offset : offset, size : size, weight : 0.5, normalize : false });
+			}
+			offset += size;
+		}
+		var r = try hxd.tools.MeshTools.simplifyLod(vertices, format.stride, attributes, materials, decimation, lockBorder) catch( e : String ) throw e + (filePath == null ? "" : ' ($filePath)');
+		if( r == null )
+			return null;
+		var out = new hxd.FloatBuffer();
+		out.resize(r.vertices.length >> 2);
+		for( i in 0...out.length )
+			out[i] = r.vertices.getFloat(i << 2);
+		var indexCount = 0;
+		for( m => bytes in r.materials ) {
+			if( bytes == null )
+				continue;
+			ibufs[m] = [for( i in 0...bytes.length >> 2 ) bytes.getInt32(i << 2)];
+			indexCount += ibufs[m].length;
+		}
+		if( indexCount == 0 )
+			return null;
+		return { vbuf : out, triangles : Std.int(indexCount / 3), error : r.error };
+	}
+
+	function buildGeom( geom : hxd.fmt.fbx.Geometry, skin : h3d.anim.Skin, dataOut : haxe.io.BytesOutput, genTangents : Bool, ?lod : LodParams ) {
 		var g = new Geometry();
 
 		var verts = geom.getVertices();
@@ -499,7 +560,16 @@ class HMDOut extends BaseLibrary {
 		if( generateNormals )
 			updateNormals(g,vbuf,ibufs);
 
-		if ( optimizeMesh || decimationFactor > 0.0 ) {
+		var decimationFactor = lod == null ? 0.0 : lod.decimation;
+		if ( lod != null && !lodsLegacy ) {
+			var r = simplifyLod(vbuf, g.vertexFormat, ibufs, hxd.Math.clamp(decimationFactor), lod.lockBorder);
+			if ( r == null || r.triangles >= lod.maxTriangles || r.error <= lod.minError )
+				return null;
+			lod.maxTriangles = r.triangles;
+			lod.minError = r.error;
+			vbuf = r.vbuf;
+			g.vertexCount = Std.int(vbuf.length / g.vertexFormat.stride);
+		} else if ( optimizeMesh || decimationFactor > 0.0 ) {
 			var optimizedVbuf = new hxd.FloatBuffer();
 			for( idx in ibufs ) {
 				if ( idx == null )
@@ -708,6 +778,15 @@ class HMDOut extends BaseLibrary {
 			d.shapes.push(shape);
 		}
 		return { g : g, materials : matMap, vbuf : colVBuf, ibufs : ibufs };
+	}
+
+	function getGeneratedLods( model : Model ) : Array<GeneratedLod> {
+		if( model.skin != null || model.isCollider() )
+			return null;
+		var lods = modelParams.get(model.getObjectName())?.lods;
+		if( lods != null )
+			return lods.length == 0 ? null : lods;
+		return lodsDecimation == null ? null : [for( d in lodsDecimation ) { decimation : d }];
 	}
 
 	function getLODInfos( modelName : String ) : { lodLevel : Int , modelName : String } {
@@ -1301,6 +1380,7 @@ class HMDOut extends BaseLibrary {
 			var lodsInfos = getLODInfos(model.name);
 			var lodIndex = lodsInfos.lodLevel;
 			var key = lodsInfos.modelName;
+			var generatedLods = getGeneratedLods(model);
 			if ( lodIndex >= 0 ) {
 				var lods = hlods.get(key);
 				if ( lods == null ) {
@@ -1315,14 +1395,17 @@ class HMDOut extends BaseLibrary {
 				}
 				if( model.props == null ) model.props = [];
 				model.props.push(HasLod);
-			} else if ( lodsDecimation != null && model.skin == null && !model.isCollider() ) {
+			} else if ( generatedLods != null ) {
 				var modelName = model.name;
 				model.name = model.toLODName(0);
 				if( model.props == null ) model.props = [];
 				model.props.push(HasLod);
 				model.lods = [];
-				for ( i => lods in lodsDecimation ) {
-					var geom = buildGeom(new hxd.fmt.fbx.Geometry(this, g), skin, dataOut, hasNormalMap || generateTangents, lods);
+				var lod : LodParams = { decimation : 0.0, lockBorder : true, maxTriangles : Std.int(d.geometries[model.geometry].indexCount / 3), minError : -1. };
+				for ( i => l in generatedLods ) {
+					lod.decimation = l.decimation;
+					lod.lockBorder = l.lockBorder ?? true;
+					var geom = buildGeom(new hxd.fmt.fbx.Geometry(this, g), skin, dataOut, hasNormalMap || generateTangents, lod);
 					if ( geom == null )
 						continue;
 					var gdataCol = { gid : d.geometries.length, mids : mids, vbuf : geom.vbuf, ibufs : geom.ibufs };
@@ -1415,7 +1498,8 @@ class HMDOut extends BaseLibrary {
 			}
 
 			var mname = model.getObjectName();
-			var mcs = modelCollides.exists(mname) ? modelCollides.get(mname) : [{ useDefault : true }];
+			var mparams = modelParams.get(mname);
+			var mcs = mparams != null && Reflect.hasField(mparams, "collide") ? mparams.collide : [{ useDefault : true }];
 			if( mcs == null || mcs.length == 0 ) {
 				var collider = new EmptyCollider();
 				var colliderId = d.colliders.length;
