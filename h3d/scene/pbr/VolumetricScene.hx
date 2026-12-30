@@ -105,6 +105,10 @@ class VolumetricSceneShader extends hxsl.Shader {
 			var projFlip : Float;
 		};
 
+		@global var global : {
+			var frame : Int;
+		};
+
 		@input var input : {
 			var position : Vec3;
 		};
@@ -149,6 +153,11 @@ class VolumetricSceneShader extends hxsl.Shader {
 			return lightVoxels.getLod(uvw, 0).rgb;
 		}
 
+		function getJitter() : Float {
+			var p = fragCoord.xy + 5.588238 * float(global.frame % 64);
+			return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+		}
+
 		function getDensity( pos : Vec3, sdf : Float ) : Float {
 			return density;
 		}
@@ -172,6 +181,8 @@ class VolumetricSceneShader extends hxsl.Shader {
 				discard;
 
 			var t = tEntry;
+			var jitter = getJitter();
+			var phase = jitter;
 			var transmittance = 1.0;
 			var rgb = vec3(0.0);
 			var steps = 0;
@@ -179,6 +190,8 @@ class VolumetricSceneShader extends hxsl.Shader {
 				var pos = origin + dir * t;
 				var d = sampleSdf(pos);
 				var stepSize = max(d, minStep);
+				stepSize *= d < 0.0 ? phase : 1.0;
+				phase = d < 0.0 ? 1.0 : jitter;
 				stepSize = min(stepSize, tExit - t);
 				if( d < 0.0 ) {
 					var sampleDensity = getDensity(pos, d);
