@@ -1,0 +1,7 @@
+# hxd.Pixels/BitmapData pull in format.png / format.hl
+-lib format
+-cp tests/text
+-cp .
+-main GlyphBufferTest
+-hl bin/text-buffer-test.hl
+--cmd hl bin/text-buffer-test.hl
