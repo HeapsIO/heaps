@@ -451,7 +451,7 @@ class VolumetricScene {
 			b.zMax = b.zMin + d * cellSize;
 			g.texture = new h3d.mat.Texture3D(w, h, d, [Writable], R16F); // TODO proper allocation policy
 			g.texture.setName("volumetricGroup" + i);
-			g.lightTexture = new h3d.mat.Texture3D(w, h, d, [Writable], RGBA16F);
+			g.lightTexture = new h3d.mat.Texture3D(w, h, d, [Writable], RG11B10UF);
 			g.lightTexture.setName("volumetricGroupLight" + i);
 		}
 	}
@@ -487,7 +487,7 @@ class VolumetricScene {
 		var voxels = 0;
 		for( g in groups )
 			voxels += g.texture.width * g.texture.height * g.texture.layerCount;
-		return '${groups.length} groups, ${spheres.length} spheres, $voxels voxels, ${Math.round(voxels / 524288 * 10) / 10} MB';
+		return '${groups.length} groups, ${spheres.length} spheres, $voxels voxels, ${Math.round(voxels * 6 / 1048576 * 10) / 10} MB';
 	}
 
 	public function dispose() {
