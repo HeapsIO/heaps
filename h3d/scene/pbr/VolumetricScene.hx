@@ -21,6 +21,7 @@ class VolumetricSceneGroup {
 	public var bounds = new h3d.col.Bounds();
 	public var first = 0;
 	public var texture : h3d.mat.Texture3D;
+	public var lightTexture : h3d.mat.Texture3D;
 
 	public function new() {
 	}
@@ -60,6 +61,37 @@ class VolumetricSceneBuild extends hxsl.Shader {
 	}
 }
 
+class VolumetricSceneLighting extends h3d.shader.pbr.DefaultForward.DefaultForwardBase {
+
+	static var SRC = {
+
+		@param var lightVolume : RWTexture3D<Vec4>;
+		@param var boxMin : Vec3;
+		@param var cellSize : Float;
+
+		function directLighting( lightColor : Vec3, lightDirection : Vec3, specularDirection : Vec3 ) : Vec3 {
+			return lightColor;
+		}
+
+		function main() {
+			setLayout(4, 4, 4);
+			var cell = ivec3(computeVar.globalInvocation);
+			var size = ivec3(lightVolume.size());
+			if( cell.x >= size.x || cell.y >= size.y || cell.z >= size.z )
+				return;
+			transformedPosition = boxMin + (vec3(cell) + 0.5) * cellSize;
+			transformedNormal = vec3(0.0, 0.0, 1.0);
+			view = vec3(0.0, 0.0, 1.0);
+			albedoGamma = vec3(0.0);
+			pbrSpecularColor = vec3(0.0);
+			pixelColor = vec4(0.0);
+			metalness = 0.0;
+			emissive = 0.0;
+			lightVolume.store(cell, vec4(evaluateLighting(), 1.0));
+		}
+	}
+}
+
 class VolumetricSceneShader extends hxsl.Shader {
 
 	static var SRC = {
@@ -85,6 +117,7 @@ class VolumetricSceneShader extends hxsl.Shader {
 		@param var boxMin : Vec3;
 		@param var boxMax : Vec3;
 		@param var sdfVoxels : Sampler3D;
+		@param var lightVoxels : Sampler3D;
 		@param var depthMap : Sampler2D;
 		@param var minStep : Float;
 		@param var density : Float;
@@ -109,6 +142,11 @@ class VolumetricSceneShader extends hxsl.Shader {
 		function sampleSdf( pos : Vec3 ) : Float {
 			var uvw = (pos - boxMin) / (boxMax - boxMin);
 			return sdfVoxels.getLod(uvw, 0).r;
+		}
+
+		function sampleLight( pos : Vec3 ) : Vec3 {
+			var uvw = (pos - boxMin) / (boxMax - boxMin);
+			return lightVoxels.getLod(uvw, 0).rgb;
 		}
 
 		function getDensity( pos : Vec3, sdf : Float ) : Float {
@@ -251,6 +289,7 @@ class VolumetricScene {
 	public var color = new h3d.Vector();
 
 	var buildShader = new VolumetricSceneBuild();
+	var lightingShader = new VolumetricSceneLighting();
 	var sphereBuffer : h3d.Buffer;
 	var shader : VolumetricSceneShader;
 	var pass : h3d.mat.Pass;
@@ -277,6 +316,22 @@ class VolumetricScene {
 		shader.density = density;
 		shader.color.load(color);
 		drawGroups(ctx, depthMap, pass, shader);
+	}
+
+	public function updateLighting( ctx : h3d.scene.RenderContext ) {
+		var lightBuffer = cast(ctx.scene.lightSystem, LightSystem).lightBuffer;
+		lightBuffer.setBuffers(lightingShader);
+		lightingShader.USE_INDIRECT = false;
+		lightingShader.cellSize = cellSize;
+		ctx.selectTextureHandles(lightBuffer.shadowHandles);
+		for( g in groups ) {
+			if( !ctx.camera.frustum.hasBounds(g.bounds) )
+				continue;
+			var t = g.lightTexture;
+			lightingShader.lightVolume = t;
+			lightingShader.boxMin.set(g.bounds.xMin, g.bounds.yMin, g.bounds.zMin);
+			ctx.computeDispatch(lightingShader, Math.ceil(t.width / 4), Math.ceil(t.height / 4), Math.ceil(t.layerCount / 4));
+		}
 	}
 
 	public function renderDebug( ctx : h3d.scene.RenderContext, depthMap : h3d.mat.Texture ) {
@@ -320,6 +375,7 @@ class VolumetricScene {
 			shader.boxMin.set(b.xMin, b.yMin, b.zMin);
 			shader.boxMax.set(b.xMax, b.yMax, b.zMax);
 			shader.sdfVoxels = g.texture;
+			shader.lightVoxels = g.lightTexture;
 			ctx.fillParams(buffers, rts, shaders);
 			engine.uploadInstanceShaderBuffers(buffers);
 			prim.render(engine);
@@ -395,6 +451,8 @@ class VolumetricScene {
 			b.zMax = b.zMin + d * cellSize;
 			g.texture = new h3d.mat.Texture3D(w, h, d, [Writable], R16F); // TODO proper allocation policy
 			g.texture.setName("volumetricGroup" + i);
+			g.lightTexture = new h3d.mat.Texture3D(w, h, d, [Writable], RGBA16F);
+			g.lightTexture.setName("volumetricGroupLight" + i);
 		}
 	}
 
@@ -433,8 +491,10 @@ class VolumetricScene {
 	}
 
 	public function dispose() {
-		for( g in groups )
+		for( g in groups ) {
 			g.texture.dispose();
+			g.lightTexture.dispose();
+		}
 		groups = [];
 		sphereBuffer?.dispose();
 		sphereBuffer = null;
