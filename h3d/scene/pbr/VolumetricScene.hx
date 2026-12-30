@@ -182,7 +182,7 @@ class VolumetricSceneShader extends hxsl.Shader {
 
 			var t = tEntry;
 			var jitter = getJitter();
-			var phase = jitter;
+			var stepScale = jitter;
 			var transmittance = 1.0;
 			var rgb = vec3(0.0);
 			var steps = 0;
@@ -190,8 +190,11 @@ class VolumetricSceneShader extends hxsl.Shader {
 				var pos = origin + dir * t;
 				var d = sampleSdf(pos);
 				var stepSize = max(d, minStep);
-				stepSize *= d < 0.0 ? phase : 1.0;
-				phase = d < 0.0 ? 1.0 : jitter;
+				if( d < 0.0 ) {
+					stepSize *= stepScale;
+					stepScale = 1.0;
+				} else
+					stepScale = jitter;
 				stepSize = min(stepSize, tExit - t);
 				if( d < 0.0 ) {
 					var sampleDensity = getDensity(pos, d);
