@@ -789,6 +789,18 @@ class HMDOut extends BaseLibrary {
 		return lodsDecimation == null ? null : [for( d in lodsDecimation ) { decimation : d }];
 	}
 
+	function isLoneLOD0( model : Model ) : Bool {
+		var infos = getLODInfos(model.name);
+		if( infos.lodLevel != 0 )
+			return false;
+		for( m in root.getAll("Objects.Model") ) {
+			var other = getLODInfos(m.getName());
+			if( other.lodLevel > 0 && other.modelName == infos.modelName )
+				return false;
+		}
+		return true;
+	}
+
 	function getLODInfos( modelName : String ) : { lodLevel : Int , modelName : String } {
 
 		var keyword = "LOD";
@@ -1381,7 +1393,9 @@ class HMDOut extends BaseLibrary {
 			var lodIndex = lodsInfos.lodLevel;
 			var key = lodsInfos.modelName;
 			var generatedLods = getGeneratedLods(model);
-			if ( lodIndex >= 0 ) {
+			if ( lodIndex >= 0 && (modelParams.get(model.getObjectName())?.lods == null || !isLoneLOD0(model)) )
+				generatedLods = null;
+			if ( lodIndex >= 0 && generatedLods == null ) {
 				var lods = hlods.get(key);
 				if ( lods == null ) {
 					lods = [];
@@ -1397,7 +1411,10 @@ class HMDOut extends BaseLibrary {
 				model.props.push(HasLod);
 			} else if ( generatedLods != null ) {
 				var modelName = model.name;
-				model.name = model.toLODName(0);
+				if( lodIndex < 0 )
+					model.name = model.toLODName(0);
+				else
+					modelName = StringTools.replace(modelName, "LOD0", "");
 				if( model.props == null ) model.props = [];
 				model.props.push(HasLod);
 				model.lods = [];
