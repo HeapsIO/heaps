@@ -229,7 +229,7 @@ class HlslOut {
 		case TMat4:
 			add("float4x4");
 		case TMat3x4:
-			add("float4x3");
+			add("float3x4");
 		case TSampler(_), TRWTexture(_):
 			add(getTexType(t));
 		case TStruct(vl):
@@ -368,22 +368,22 @@ class HlslOut {
 	function declGlobal( g : TGlobal, args : Array<TExpr> ) {
 		switch( g ) {
 		case Mat3x4:
-			// float4x3 constructor uses row-order, we want column order here
-			decl("float4x3 mat3x4( float4 a, float4 b, float4 c ) { float4x3 m; m._m00_m10_m20_m30 = a; m._m01_m11_m21_m31 = b; m._m02_m12_m22_m32 = c; return m; }");
-			decl("float4x3 mat3x4( float4x4 m ) { float4x3 m2; m2._m00_m10_m20_m30 = m._m00_m10_m20_m30; m2._m01_m11_m21_m31 = m._m01_m11_m21_m31; m2._m02_m12_m22_m32 = m._m02_m12_m22_m32; return m2; }");
+			// matrices are transposed so that m[i] is a hxsl column, see also mul()
+			decl("float3x4 mat3x4( float4 a, float4 b, float4 c ) { return float3x4(a,b,c); }");
+			decl("float3x4 mat3x4( float4x4 m ) { return (float3x4)m; }");
 		case Mat4:
-			decl("float4x4 mat4( float4 a, float4 b, float4 c, float4 d ) { float4x4 m; m._m00_m10_m20_m30 = a; m._m01_m11_m21_m31 = b; m._m02_m12_m22_m32 = c; m._m03_m13_m23_m33 = d; return m; }");
+			decl("float4x4 mat4( float4 a, float4 b, float4 c, float4 d ) { return float4x4(a,b,c,d); }");
 		case Mat3:
 			decl("float3x3 mat3( float4x4 m ) { return (float3x3)m; }");
-			decl("float3x3 mat3( float4x3 m ) { return (float3x3)m; }");
-			decl("float3x3 mat3( float3 a, float3 b, float3 c ) { float3x3 m; m._m00_m10_m20 = a; m._m01_m11_m21 = b; m._m02_m12_m22 = c; return m; }");
-			decl("float3x3 mat3( float c00, float c01, float c02, float c10, float c11, float c12, float c20, float c21, float c22 ) { float3x3 m = { c00, c10, c20, c01, c11, c21, c02, c12, c22 }; return m; }");
+			decl("float3x3 mat3( float3x4 m ) { return (float3x3)m; }");
+			decl("float3x3 mat3( float3 a, float3 b, float3 c ) { return float3x3(a,b,c); }");
+			decl("float3x3 mat3( float c00, float c01, float c02, float c10, float c11, float c12, float c20, float c21, float c22 ) { return float3x3(c00,c01,c02,c10,c11,c12,c20,c21,c22); }");
 		case Mat2:
 			decl("float2x2 mat2( float4x4 m ) { return (float2x2)m; }");
-			decl("float2x2 mat2( float4x3 m ) { return (float2x2)m; }");
+			decl("float2x2 mat2( float3x4 m ) { return (float2x2)m; }");
 			decl("float2x2 mat2( float3x3 m ) { return (float2x2)m; }");
-			decl("float2x2 mat2( float2 a, float2 b ) { float2x2 m; m._m00_m10 = a; m._m01_m11 = b; return m; }");
-			decl("float2x2 mat2( float c00, float c01, float c10, float c11 ) { float2x2 m = { c00, c10, c01, c11 }; return m; }");
+			decl("float2x2 mat2( float2 a, float2 b ) { return float2x2(a,b); }");
+			decl("float2x2 mat2( float c00, float c01, float c10, float c11 ) { return float2x2(c00,c01,c10,c11); }");
 		case Mod:
 			declMods();
 		case Pow:
@@ -778,22 +778,16 @@ class HlslOut {
 				add(" = ");
 				addValue({ e : TBinop(op, e1, e2), t : e.t, p : e.p }, tabs);
 			case [OpMult, TVec(_), TMat3x4]:
-				add("mul(float4(");
-				addValue(e1, tabs);
-				add(",1.),");
-				addValue(e2, tabs);
-				add(")");
-			case [OpMult, TVec(_), TMat2 | TMat3 | TMat4]:
 				add("mul(");
-				addValue(e1, tabs);
-				add(",");
 				addValue(e2, tabs);
-				add(")");
-			case [OpMult, TMat3 | TMat3x4 | TMat4, TMat3 | TMat3x4 | TMat4]:
+				add(",float4(");
+				addValue(e1, tabs);
+				add(",1.))");
+			case [OpMult, TVec(_) | TMat3 | TMat3x4 | TMat4, TMat2 | TMat3 | TMat3x4 | TMat4]:
 				add("mul(");
-				addValue(e1, tabs);
-				add(",");
 				addValue(e2, tabs);
+				add(",");
+				addValue(e1, tabs);
 				add(")");
 			case [OpUShr, _, _]:
 				decl("int _ushr( int a, int b) { return (int)(((unsigned int)a) >> b); }");
@@ -911,30 +905,10 @@ class HlslOut {
 		case TBreak:
 			add("break");
 		case TArray(e, index):
-			switch( e.t ) {
-			case TMat2, TMat3, TMat3x4, TMat4:
-				switch( e.t ) {
-				case TMat2:
-					decl("float2 _matarr( float2x2 m, int idx ) { return float2(m[0][idx],m[1][idx]); }");
-				case TMat3:
-					decl("float3 _matarr( float3x3 m, int idx ) { return float3(m[0][idx],m[1][idx],m[2][idx]); }");
-				case TMat3x4:
-					decl("float4 _matarr( float3x4 m, int idx ) { return float4(m[0][idx],m[1][idx],m[2][idx],m[3][idx]); }");
-				case TMat4:
-					decl("float4 _matarr( float4x4 m, int idx ) { return float4(m[0][idx],m[1][idx],m[2][idx],m[3][idx]); }");
-				default:
-				}
-				add("_matarr(");
-				addValue(e,tabs);
-				add(",");
-				addValue(index,tabs);
-				add(")");
-			default:
-				addValue(e, tabs);
-				add("[");
-				addValue(index, tabs);
-				add("]");
-			}
+			addValue(e, tabs);
+			add("[");
+			addValue(index, tabs);
+			add("]");
 		case TMeta(m, args, e):
 			handleMeta(m, args, addExpr, e, tabs);
 		case TField(e, f):
