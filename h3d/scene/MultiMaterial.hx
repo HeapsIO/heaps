@@ -54,7 +54,7 @@ class MultiMaterial extends Mesh {
 	}
 
 	override function draw( ctx : RenderContext ) {
-		if( materials.length > 1 )
+		if( materials.length > 1 || primitive.lodCount() > 1 )
 			primitive.selectMaterial(ctx.drawPass.index, getLodIndex());
 		primitive.render(ctx.engine);
 	}
