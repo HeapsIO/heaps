@@ -159,6 +159,7 @@ class FpsGraph {
 	var maxMs : Float = -1.;
 	var cpuMs : Float = -1.;
 	var gpuMs : Float = -1.;
+	var framesPresented : Int = 1;
 
 	public function new( parent : h2d.Object ) {
 		root = new h2d.Object(parent);
@@ -359,6 +360,8 @@ class FpsGraph {
 		avgMs = sum / count;
 		cpuMs = cpuCount > 0 ? cpuSum / cpuCount : -1;
 		gpuMs = gpuCount > 0 ? gpuSum / gpuCount : -1;
+		var frameGen = driver.upscaling.getFrameGenSettings();
+		framesPresented = frameGen == null ? 1 : hxd.Math.imax(frameGen.framesPresented, 1);
 		statFrame = frame;
 	}
 
@@ -386,7 +389,13 @@ class FpsGraph {
 		penAlpha = isShown(0) ? 1 : 0.35;
 		putStr("FPS ");
 		penColor = avgMs <= 0 ? LABEL_COLOR : avgMs <= goodMs ? 0x6FE08A : avgMs <= warnMs ? 0xF7CB5A : 0xFF6A5E;
-		putNum(avgMs <= 0 ? -1 : 1000 / avgMs, 0);
+		putNum(avgMs <= 0 ? -1 : 1000 / avgMs * framesPresented, 0);
+		if( framesPresented > 1 && avgMs > 0 ) {
+			penColor = LABEL_COLOR;
+			putStr(" (");
+			putNum(1000 / avgMs, 0);
+			putStr(")");
+		}
 		penX += 14;
 		penColor = TEXT_COLOR;
 		putNum(avgMs, 1);
