@@ -1,7 +1,7 @@
 package hxd;
 import hxd.impl.TypedArray;
 
-private typedef InnerData = #if js Float32Expand #else Array<hxd.impl.Float32> #end
+private typedef InnerData = #if js Float32Expand #else Array<hxd.impl.Float32> #end;
 
 #if js
 private abstract Float32Expand({ pos : Int, array : hxd.impl.TypedArray.Float32Array }) {
