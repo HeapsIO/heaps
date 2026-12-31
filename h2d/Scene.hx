@@ -428,8 +428,13 @@ class Scene extends Layers implements h3d.IDrawable implements hxd.SceneEvents.I
 					if ( zoom == 0 ) zoom = 1;
 				}
 				setSceneSize(Math.ceil(engine.width / zoom), Math.ceil(engine.height / zoom));
-				setViewportScale(zoom, zoom);
-				zeroViewport();
+				if ( integerScaling ) {
+					// Clip any partial edge pixel and keep the projection at the requested zoom.
+					calcViewport(Left, Top, zoom);
+				} else {
+					setViewportScale(zoom, zoom);
+					zeroViewport();
+				}
 			case Custom(_width,_height,_sw,_sh):
 				setSceneSize(_width,_height);
 				setViewportScale(_sw, _sh);
