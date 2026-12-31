@@ -50,6 +50,7 @@ class Benchmark extends h2d.Graphics {
 	var cachedQueries : QueryObject;
 	var currentFrame : QueryObject;
 	var waitFrames : Array<QueryObject>;
+	var skipFrames = 0;
 	var engine : h3d.Engine;
 	var stats : StatsObject;
 	var labels : Array<h2d.Text>;
@@ -69,7 +70,7 @@ class Benchmark extends h2d.Graphics {
 	public var recalTime = 1e9;
 	public var smoothTime = 0.95;
 
-	public var measureCpu = false;
+	public var measureCpu(default,set) : Bool = false;
 	public var displayTriangleCount = true;
 
 	#if target.threaded public var measureCpuThread: sys.thread.Thread = null; #end
@@ -104,7 +105,30 @@ class Benchmark extends h2d.Graphics {
 		return enable = e;
 	}
 
+	function set_measureCpu(b) {
+		if( b == measureCpu )
+			return b;
+		skipFrames = waitFrames.length + (currentFrame != null ? 1 : 0);
+		recycleStats();
+		var s = cachedStats;
+		while( s != null ) {
+			s.name = null;
+			s = s.next;
+		}
+		return measureCpu = b;
+	}
+
+	function recycleStats() {
+		while( currentStats != null ) {
+			var n = currentStats.next;
+			currentStats.next = cachedStats;
+			cachedStats = currentStats;
+			currentStats = n;
+		}
+	}
+
 	function cleanup() {
+		skipFrames = 0;
 		while( waitFrames.length > 0 ) {
 			var w = waitFrames.pop();
 			while( w != null ) {
@@ -206,15 +230,18 @@ class Benchmark extends h2d.Graphics {
 				break;
 			waitFrames.shift();
 
-			// recycle previous stats
-			var st = currentStats;
-			while( st != null ) {
-				var n = st.next;
-				st.next = cachedStats;
-				cachedStats = st;
-				st = n;
+			if( skipFrames > 0 ) {
+				skipFrames--;
+				while( q != null ) {
+					var n = q.next;
+					q.next = cachedQueries;
+					cachedQueries = q;
+					q = n;
+				}
+				continue;
 			}
-			currentStats = null;
+
+			recycleStats();
 
 			var prev : QueryObject = null;
 			var totalTime = 0.;
